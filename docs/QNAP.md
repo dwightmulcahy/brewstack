@@ -40,3 +40,9 @@ Review pre-existing container ports and backup age before a manually approved
 cutover. Test the installed Compose engine's support for file-backed secrets,
 `create_host_path: false`, health conditions and numeric identities. No actual
 QNAP reboot, recovery, ACL, UI import or hardware startup has been verified.
+
+Once the runtime image pair is approved, run `python3 scripts/preflight.py
+--env-file .env` on the intended host. This checks configured storage, bind
+sources, file ownership/modes, TLS key and hostname match, and certificate
+expiry without reading credential contents or starting containers. It does
+not prove QNAP ACL behavior, port availability, network policy or client trust.
