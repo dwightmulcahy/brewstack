@@ -35,6 +35,10 @@ def verify(model, pos=False):
             raise ValueError(f"{name}: unexpected host privilege or deployment configuration")
         if "no-new-privileges:true" not in service.get("security_opt", []):
             raise ValueError(f"{name}: privilege escalation protection missing")
+        labels = service.get("labels", {})
+        if (labels.get("updock.enable") not in ("true", "false")
+                or labels.get("updock.monitor-only") != "true" or labels.get("updock.protected") != "true"):
+            raise ValueError(f"{name}: Updock discovery must be explicit and modification must remain blocked")
         ports = service.get("ports", [])
         if (name != "brew-proxy" and ports) or (
             name == "brew-proxy" and (len(ports) != 1 or ports[0]["target"] != 8443 or
