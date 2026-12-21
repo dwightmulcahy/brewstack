@@ -9,6 +9,8 @@ storage. This is an implementation checkpoint, not a production-ready release.
 - [Firewalla network plan](docs/FIREWALLA.md): trusted LAN, staff VLAN and VPN access without public exposure.
 - [Upgrade and rollback](docs/UPGRADE-ROLLBACK.md): rehearse against disposable restores before approving production changes.
 - [Backup verification and restore drill](docs/BACKUP-BUNDLE.md): verify independent app backups without restoring over live data.
+- [Native recovery test](docs/NATIVE-RECOVERY-TEST.md): restore real synthetic app backups and verify recovered data.
+- [Backup retention planning](docs/BACKUP-RETENTION.md): check complete archives and plan retention without deleting backups.
 - [Offline migration verification](docs/MIGRATION-VERIFY.md): compare two disposable restores without exposing their data.
 - [Read-only diagnostics](docs/STATUS.md): inspect runtime health and local backup/certificate evidence.
 - [Monitoring and managed updates](docs/MONITORING.md): sanitized observations and protected opt-in Updock visibility.

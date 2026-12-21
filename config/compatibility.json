@@ -5,6 +5,10 @@
   "approved_pairs": [],
   "known_incompatible": [
     {
+      "image": "caddy:2.11.9-alpine",
+      "reason": "Official runtime failed strict image scanning and does not contain the BrewStack health probe."
+    },
+    {
       "image": "ghcr.io/dwightmulcahy/brewcrm:0.8.0",
       "reason": "Missing the required native secret-file support."
     },
