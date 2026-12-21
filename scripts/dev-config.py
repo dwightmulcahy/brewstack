@@ -21,6 +21,20 @@ def checkout(value):
     return p
 
 
+def fixture_directory():
+    # Use one unique name for both the temporary directory and OCI image
+    # repositories. tempfile.mkdtemp may insert an invalid trailing "_".
+    parent = Path(tempfile.gettempdir()).resolve()
+    for _ in range(10):
+        candidate = parent / ("brewstack-dev-" + secrets.token_hex(12))
+        try:
+            candidate.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError("could not allocate a unique fixture directory")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crm", required=True, type=checkout)
@@ -29,13 +43,13 @@ def main():
     os.umask(0o077)
     if not os.getuid() or not os.getgid():
         parser.error("run as a non-root user so fixture service identities stay non-root")
-    place = Path(tempfile.mkdtemp(prefix="brewstack-dev-"))
+    place = fixture_directory()
     for name in ("crm", "forecast", "forecast-backup", "ca", "tls", "secrets"):
         place.joinpath(name).mkdir()
     project = place.name
     env = {
         "COMPOSE_PROJECT_NAME": project, "CRM_IMAGE": f"{project}-crm:0.0.0",
-        "FORECAST_IMAGE": f"{project}-forecast:0.0.0", "PROXY_IMAGE": "caddy:2.11.9-alpine",
+        "FORECAST_IMAGE": f"{project}-forecast:0.0.0", "PROXY_IMAGE": f"{project}-proxy:0.0.0",
         "BREWSTACK_DEV_CRM_DIR": args.crm, "BREWSTACK_DEV_FORECAST_DIR": args.forecast,
         "CRM_DATA_DIR": place/"crm", "FORECAST_DATA_DIR": place/"forecast",
         "FORECAST_BACKUP_DIR": place/"forecast-backup", "CRM_CA_DIR": place/"ca",
