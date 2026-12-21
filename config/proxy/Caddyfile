@@ -1,0 +1,89 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+	servers {
+		strict_sni_host on
+	}
+}
+
+(tls_files) {
+	tls /run/secrets/proxy_cert /run/secrets/proxy_key
+}
+
+(common_headers) {
+	header {
+		?X-Content-Type-Options nosniff
+		?X-Frame-Options DENY
+		?Referrer-Policy strict-origin-when-cross-origin
+	}
+}
+
+(upstream_defaults) {
+	# No trusted downstream proxy. Caddy sets sanitized X-Forwarded-* itself.
+	header_up -Forwarded
+	header_up -X-Real-IP
+	transport http {
+		dial_timeout 3s
+		response_header_timeout 30s
+	}
+}
+
+(forward) {
+	reverse_proxy {args[0]} {
+		import upstream_defaults
+	}
+}
+
+https://{$CRM_HOST}:8443 {
+	import tls_files
+	import common_headers
+	request_body {
+		max_size 32MB
+	}
+	import forward brewcrm:8080
+}
+
+https://{$FORECAST_HOST}:8443 {
+	import tls_files
+	import common_headers
+	@wholesale path_regexp wholesale (?i)^/api/v[0-9]+/wholesale(?:/|$)
+	respond @wholesale 404
+	request_body {
+		max_size 16MB
+	}
+	import forward brewforecast:8080
+}
+
+https://{$FORECAST_API_HOST}:9443 {
+	import tls_files
+	@projection {
+		method POST
+		path /api/v1/wholesale/projection /api/v2/wholesale/projection
+	}
+	handle @projection {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy brewforecast:8080 {
+			import upstream_defaults
+			@redirect status 3xx
+			handle_response @redirect {
+				respond 502
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+https://:8443, https://:9443 {
+	import tls_files
+	respond 404
+}
+
+http://127.0.0.1:8888 {
+	bind 127.0.0.1
+	respond /healthz 200
+}

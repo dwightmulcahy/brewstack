@@ -1,0 +1,12 @@
+# Optional: give only the Forecast worker the Loyverse credential and network egress.
+services:
+  brewforecast-worker:
+    environment:
+      LOYVERSE_API_TOKEN_FILE: /run/secrets/forecast_loyverse
+    secrets: [forecast_loyverse]
+    networks: [worker_egress]
+networks:
+  worker_egress:
+secrets:
+  forecast_loyverse:
+    file: ${FORECAST_LOYVERSE_SECRET:?Set FORECAST_LOYVERSE_SECRET for the POS overlay}

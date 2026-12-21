@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "required_projection_versions": [1, 2],
+  "expected_architectures": ["linux/amd64", "linux/arm64"],
+  "approved_pairs": [],
+  "known_incompatible": [
+    {
+      "image": "ghcr.io/dwightmulcahy/brewcrm:0.8.0",
+      "reason": "Missing the required native secret-file support."
+    },
+    {
+      "image": "ghcr.io/dwightmulcahy/brewforecast:0.2.0",
+      "reason": "Projection v2 is present but native secret-file support is missing."
+    },
+    {
+      "image": "ghcr.io/dwightmulcahy/brewforecast:0.1.2",
+      "reason": "Projection v2 and native secret-file support are missing."
+    }
+  ]
+}

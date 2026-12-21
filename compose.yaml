@@ -1,0 +1,159 @@
+name: ${COMPOSE_PROJECT_NAME:-brewstack}
+
+x-hardened: &hardened
+  init: true
+  read_only: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+  pids_limit: 200
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-forecast-data: &forecast-data
+  type: bind
+  source: ${FORECAST_DATA_DIR:?Set FORECAST_DATA_DIR}
+  target: /data
+  bind: {create_host_path: false}
+
+x-forecast-backups: &forecast-backups
+  type: bind
+  source: ${FORECAST_BACKUP_DIR:?Set FORECAST_BACKUP_DIR}
+  target: /backups
+  bind: {create_host_path: false}
+
+x-forecast-env: &forecast-env
+  TZ: ${TZ:-America/Costa_Rica}
+  BREWFORECAST_DB: /data/brewforecast.sqlite3
+  BREWFORECAST_RUNTIME_IDENTITY: "${FORECAST_UID:-1000}:${FORECAST_GID:-1000}"
+
+services:
+  brewcrm:
+    <<: *hardened
+    image: ${CRM_IMAGE:?Set an approved BrewCRM image}
+    user: "${CRM_UID:-1000}:${CRM_GID:-1000}"
+    mem_limit: ${CRM_MEMORY:-512m}
+    shm_size: 64m
+    environment:
+      TZ: ${TZ:-America/Costa_Rica}
+      PB_ADMIN_EMAIL_FILE: /run/secrets/crm_pb_email
+      PB_ADMIN_PASSWORD_FILE: /run/secrets/crm_pb_password
+      PB_ENCRYPTION_KEY_FILE: /run/secrets/crm_pb_key
+      CRM_ADMIN_EMAIL_FILE: /run/secrets/crm_admin_email
+      CRM_ADMIN_PASSWORD_FILE: /run/secrets/crm_admin_password
+      CRM_TOKEN_ENCRYPTION_KEY_FILE: /run/secrets/crm_token_key
+      BREWFORECAST_WHOLESALE: "1"
+      WHOLESALE_ORDERS: "1"
+      BREWFORECAST_URL: "https://${FORECAST_API_HOST:?Set FORECAST_API_HOST}:9443"
+      BREWFORECAST_WHOLESALE_TOKEN_FILE: /run/secrets/crm_wholesale_token
+      SSL_CERT_DIR: /run/brewstack-ca
+    volumes:
+      - type: bind
+        source: ${CRM_DATA_DIR:?Set CRM_DATA_DIR}
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CRM_CA_DIR:?Set CRM_CA_DIR}
+        target: /run/brewstack-ca
+        read_only: true
+        bind: {create_host_path: false}
+    secrets: [crm_pb_email, crm_pb_password, crm_pb_key, crm_admin_email, crm_admin_password, crm_token_key, crm_wholesale_token]
+    networks: [crm_backend, crm_egress]
+
+  brewforecast:
+    <<: *hardened
+    image: ${FORECAST_IMAGE:?Set an approved BrewForecast image}
+    user: "${FORECAST_UID:-1000}:${FORECAST_GID:-1000}"
+    mem_limit: ${FORECAST_MEMORY:-512m}
+    environment:
+      <<: *forecast-env
+      BREWFORECAST_REQUIRE_AUTH: "1"
+      BREWFORECAST_BACKUP_ENABLED: "0"
+      BREWFORECAST_USERNAME_FILE: /run/secrets/forecast_username
+      BREWFORECAST_PASSWORD_FILE: /run/secrets/forecast_password
+      BREWFORECAST_WHOLESALE_TOKEN_FILE: /run/secrets/forecast_wholesale_token
+    volumes: [*forecast-data]
+    secrets: [forecast_username, forecast_password, forecast_wholesale_token]
+    networks: [forecast_backend]
+
+  brewforecast-worker:
+    <<: *hardened
+    image: ${FORECAST_IMAGE:?Set an approved BrewForecast image}
+    user: "${FORECAST_UID:-1000}:${FORECAST_GID:-1000}"
+    mem_limit: ${WORKER_MEMORY:-512m}
+    pids_limit: 100
+    command: ["/opt/venv/bin/python", "-m", "brewforecast.worker"]
+    environment:
+      <<: *forecast-env
+      BREWFORECAST_BACKUP_DIR: /backups
+      BREWFORECAST_REQUIRE_ISOLATED_BACKUP: "1"
+    depends_on:
+      brewforecast: {condition: service_healthy}
+    volumes: [*forecast-data, *forecast-backups]
+    networks: [worker_isolated]
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-m", "brewforecast.worker_health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  brew-proxy:
+    <<: *hardened
+    image: ${PROXY_IMAGE:?Set an approved Caddy image}
+    user: "${PROXY_UID:-1000}:${PROXY_GID:-1000}"
+    mem_limit: ${PROXY_MEMORY:-256m}
+    environment:
+      CRM_HOST: ${CRM_HOST:?Set CRM_HOST}
+      FORECAST_HOST: ${FORECAST_HOST:?Set FORECAST_HOST}
+      FORECAST_API_HOST: ${FORECAST_API_HOST:?Set FORECAST_API_HOST}
+      XDG_CONFIG_HOME: /tmp
+      XDG_DATA_HOME: /tmp
+      TZ: ${TZ:-America/Costa_Rica}
+    ports:
+      - target: 8443
+        published: "${HTTPS_PORT:-8443}"
+        host_ip: "${HTTPS_BIND:-127.0.0.1}"
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: ./config/proxy/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind: {create_host_path: false}
+    secrets: [proxy_cert, proxy_key]
+    networks:
+      proxy_ingress:
+      crm_backend:
+        aliases: ["${FORECAST_API_HOST:?Set FORECAST_API_HOST}"]
+      forecast_backend:
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8888/healthz"]
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+networks:
+  proxy_ingress:
+  crm_backend: {internal: true}
+  forecast_backend: {internal: true}
+  worker_isolated: {internal: true}
+  crm_egress:
+
+secrets:
+  crm_pb_email: {file: "${CRM_PB_EMAIL_SECRET:?Set CRM_PB_EMAIL_SECRET}"}
+  crm_pb_password: {file: "${CRM_PB_PASSWORD_SECRET:?Set CRM_PB_PASSWORD_SECRET}"}
+  crm_pb_key: {file: "${CRM_PB_KEY_SECRET:?Set CRM_PB_KEY_SECRET}"}
+  crm_admin_email: {file: "${CRM_ADMIN_EMAIL_SECRET:?Set CRM_ADMIN_EMAIL_SECRET}"}
+  crm_admin_password: {file: "${CRM_ADMIN_PASSWORD_SECRET:?Set CRM_ADMIN_PASSWORD_SECRET}"}
+  crm_token_key: {file: "${CRM_TOKEN_KEY_SECRET:?Set CRM_TOKEN_KEY_SECRET}"}
+  crm_wholesale_token: {file: "${CRM_WHOLESALE_SECRET:?Set CRM_WHOLESALE_SECRET}"}
+  forecast_username: {file: "${FORECAST_USERNAME_SECRET:?Set FORECAST_USERNAME_SECRET}"}
+  forecast_password: {file: "${FORECAST_PASSWORD_SECRET:?Set FORECAST_PASSWORD_SECRET}"}
+  forecast_wholesale_token: {file: "${FORECAST_WHOLESALE_SECRET:?Set FORECAST_WHOLESALE_SECRET}"}
+  proxy_cert: {file: "${PROXY_CERT_FILE:?Set PROXY_CERT_FILE}"}
+  proxy_key: {file: "${PROXY_KEY_FILE:?Set PROXY_KEY_FILE}"}

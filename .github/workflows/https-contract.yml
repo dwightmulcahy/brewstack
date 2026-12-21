@@ -1,0 +1,48 @@
+name: BrewCRM–BrewForecast HTTPS contract
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    name: Real application HTTPS contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: dwightmulcahy/brewcrm
+          ref: 27adb204259079a34026ded59c07482330dae886
+          path: .contract/crm
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: dwightmulcahy/BrewForecast
+          ref: bd0d62d1b1a1ac25efb53dc56268b8d92cc7285c
+          path: .contract/forecast
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: .contract/crm/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: .contract/forecast/requirements.txt
+      - run: npm ci --no-audit --no-fund
+        working-directory: .contract/crm
+      - run: python -m pip install -r .contract/forecast/requirements.txt
+      - name: Check real projection and TLS boundary
+        shell: bash
+        run: |
+          export PB_BIN="$(".contract/crm/scripts/fetch-pocketbase.sh")"
+          export PYTHONPATH="$PWD/.contract/forecast"
+          python tests/integration/https_contract.py --crm-checkout .contract/crm

@@ -1,0 +1,31 @@
+name: Compose and proxy validation
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Validate Compose production and POS configurations
+        run: |
+          python scripts/validate.py --model-only --env-file tests/stack.env
+          python scripts/validate.py --model-only --env-file tests/stack.env --pos
+      - name: Download verified Caddy test binary
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location -o caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz
+          echo '0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  caddy.tar.gz' | sha512sum --check
+          tar -xzf caddy.tar.gz caddy
+      - name: Run host, backup and live proxy tests
+        run: CADDY_BIN="$RUNNER_TEMP/caddy" python -m unittest discover -s tests -v
