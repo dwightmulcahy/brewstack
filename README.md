@@ -16,6 +16,7 @@ storage. This is an implementation checkpoint, not a production-ready release.
 - [Monitoring and managed updates](docs/MONITORING.md): sanitized observations and protected opt-in Updock visibility.
 - [Host operations](docs/HOST-OPS.md): secure provisioning and path validation.
 - [Real HTTPS contract](docs/HTTPS-CONTRACT.md): test both projection versions without POS or production credentials.
+- [Native resource sampling](docs/NATIVE-RESOURCE-SAMPLES.md): compare repeatable synthetic CI metrics, not QNAP sizing.
 
 The base Compose file does not enable Forecast's outbound POS requests. Add
 `compose.pos.yaml` when configuring its dedicated Loyverse credential. Files
