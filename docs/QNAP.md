@@ -1,7 +1,7 @@
 # QNAP installation and migration prerequisites
 
 Do not start the production stack until the compatibility matrix lists a tested
-pair supporting the required file-backed secrets. On a disposable Docker host
+approved image set supporting the required file-backed secrets. On a disposable Docker host
 first, verify both app images and successful first-time administrator setup.
 The default host bind is loopback. After configuring trusted LAN/VPN access,
 bind only the intended QNAP LAN/VLAN IP, not all interfaces. Firewall policies
@@ -41,7 +41,7 @@ cutover. Test the installed Compose engine's support for file-backed secrets,
 `create_host_path: false`, health conditions and numeric identities. No actual
 QNAP reboot, recovery, ACL, UI import or hardware startup has been verified.
 
-Once the runtime image pair is approved, run `python3 scripts/preflight.py
+Once the runtime image set is approved, run `python3 scripts/preflight.py
 --env-file .env` on the intended host. This checks configured storage, bind
 sources, file ownership/modes, TLS key and hostname match, and certificate
 expiry without reading credential contents or starting containers. It does

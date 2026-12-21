@@ -221,7 +221,7 @@ def run(args):
     try:
         stack = Fixture(place, args.arch)
         stack.compose("config", "--quiet")
-        stack.compose("--parallel", "1", "build", "brewcrm", "brewforecast")
+        stack.compose("--parallel", "1", "build", "brewcrm", "brewforecast", "brew-proxy")
         stack.compose("up", "--no-build", "--wait", "--wait-timeout", "180")
         stack.inspect()
         stack.verify_status()

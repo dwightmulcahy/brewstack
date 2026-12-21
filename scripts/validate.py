@@ -82,16 +82,19 @@ def verify(model, pos=False):
 def verify_compatibility(model, config):
     services = model["services"]
     actual = (services["brewcrm"]["image"], services["brewforecast"]["image"])
+    proxy = services["brew-proxy"]["image"]
     for incompatible in config["known_incompatible"]:
-        if any(image.split("@", 1)[0] == incompatible["image"] for image in actual):
+        if any(image.split("@", 1)[0] == incompatible["image"] for image in (*actual, proxy)):
             raise ValueError(f'{incompatible["image"]}: {incompatible["reason"]}')
     if not any(
         (pair["crm_image"], pair["forecast_image"]) == actual
+        and pair.get("proxy_image") == proxy
+        and all(re.search(r"@sha256:[a-f0-9]{64}$", image) for image in (*actual, proxy))
         and set(config["required_projection_versions"]) <= set(pair["projection_versions"])
         and set(config["expected_architectures"]) <= set(pair["architectures"])
         for pair in config["approved_pairs"]
     ):
-        raise ValueError("this app image pair has not been approved for BrewStack")
+        raise ValueError("this app/proxy image set has not been approved for BrewStack")
 
 
 def main():

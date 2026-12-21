@@ -40,3 +40,10 @@ After the smoke passes, CI scans the exact locally inspected immutable
 BrewCRM, BrewForecast (also used by its worker), and Caddy image IDs. It gates
 fixable HIGH and CRITICAL OS and library findings. The harness does not export
 raw Docker inspection or application logs to CI.
+
+The disposable proxy is built from the standard modules for Caddy v2.11.9
+with Go 1.27.5 and fixed dependencies locked in `proxy-image/go.mod` and
+`go.sum`. The final image is shell-less and contains Caddy and a fixed
+local-only health probe. No extra plugins or distribution packages are
+included. Production requires its own approved digest for a proxy built this
+way. A passing local build does not authorize publishing or deployment.
