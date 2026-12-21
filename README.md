@@ -1,3 +1,29 @@
 # BrewStack
+One Docker Compose project for BrewCRM, BrewForecast, its worker, and a Caddy
+HTTPS reverse proxy. The apps keep their own images, releases, credentials and
+storage. This is an implementation checkpoint, not a production-ready release.
 
-Private integration repository for the BrewCRM and BrewForecast deployment.
+## Start here
+- [Compatibility and acceptance](docs/COMPATIBILITY.md): what was verified and what still blocks production.
+- [QNAP setup](docs/QNAP.md): network, trust, file ownership and storage checks.
+- [Backup verification and restore drill](docs/BACKUP-BUNDLE.md): verify independent app backups without restoring over live data.
+- [Host operations](docs/HOST-OPS.md): secure provisioning and path validation.
+- [Real HTTPS contract](docs/HTTPS-CONTRACT.md): test both projection versions without POS or production credentials.
+
+The base Compose file does not enable Forecast's outbound POS requests. Add
+`compose.pos.yaml` when configuring its dedicated Loyverse credential. Files
+are independently mounted to the service that uses them; neither app reads the
+other's database or the worker's credential.
+
+## Local verification
+```sh
+python3 scripts/validate.py --model-only --env-file tests/stack.env
+python3 scripts/validate.py --model-only --env-file tests/stack.env --pos
+CADDY_BIN="$(command -v caddy)" python3 -m unittest discover -s tests -v
+python3 scripts/dev-config.py --crm /path/to/brewcrm --forecast /path/to/BrewForecast
+```
+
+The dev helper creates private fixtures without starting any containers. Use
+a disposable Docker host to start its source-build configuration. Both source
+checkouts must include their matching native secret-file work. Never supply a
+production `.env` to the development overlay.

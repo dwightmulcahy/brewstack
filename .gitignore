@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.sqlite*
+*.tar*
+.local/
+secrets/
+__pycache__/
+.coverage
+.contract/

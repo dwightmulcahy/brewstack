@@ -1,0 +1,12 @@
+# Use only with a fixture prepared by scripts/dev-config.py on a disposable Docker host.
+services:
+  brewcrm:
+    build:
+      context: ${BREWSTACK_DEV_CRM_DIR:?Use scripts/dev-config.py}
+      additional_contexts:
+        git: ${BREWSTACK_DEV_CRM_DIR}/.git
+  brewforecast:
+    build:
+      context: ${BREWSTACK_DEV_FORECAST_DIR:?Use scripts/dev-config.py}
+      additional_contexts:
+        git: ${BREWSTACK_DEV_FORECAST_DIR}/.git
