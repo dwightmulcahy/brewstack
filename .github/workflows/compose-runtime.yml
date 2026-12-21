@@ -4,11 +4,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      proxy_image:
-        description: "Optional owner-published ghcr.io/dwightmulcahy/brewstack-proxy digest"
-        type: string
-        required: false
+# Don't grant this public repository Actions access to the private proxy package.
 permissions:
   contents: read
 jobs:
@@ -32,9 +28,6 @@ jobs:
             mode: published-apps
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
-    permissions:
-      contents: read
-      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -59,17 +52,11 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver: docker
-      - name: Read an owner-published private proxy
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.mode == 'published-apps' && inputs.proxy_image != ''
-        env:
-          GHCR_READ_TOKEN: ${{ github.token }}
-        run: printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Run disposable Compose project
         id: stack
         env:
           FIXTURE_ARCH: ${{ matrix.arch }}
           FIXTURE_MODE: ${{ matrix.mode }}
-          PROXY_CANDIDATE: ${{ inputs.proxy_image }}
         run: |
           set -euo pipefail
           flags=(--arch "$FIXTURE_ARCH" --github-output "$GITHUB_OUTPUT" --resource-output "$RUNNER_TEMP/brewstack-resources.json")
@@ -77,9 +64,6 @@ jobs:
             flags+=(--crm .runtime/crm --forecast .runtime/forecast)
           else
             flags+=(--candidate-set config/release-candidates.json)
-            if [[ -n "$PROXY_CANDIDATE" ]]; then
-              flags+=(--proxy-image "$PROXY_CANDIDATE")
-            fi
           fi
           python tests/integration/compose_runtime.py "${flags[@]}"
       - name: Save bounded synthetic resource measurements
@@ -120,6 +104,3 @@ jobs:
           scanners: vuln
           vuln-type: os,library
           severity: CRITICAL,HIGH
-      - name: Clear registry login
-        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.mode == 'published-apps' && inputs.proxy_image != ''
-        run: docker logout ghcr.io
