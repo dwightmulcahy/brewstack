@@ -106,6 +106,10 @@ services:
     image: ${PROXY_IMAGE:?Set an approved Caddy image}
     user: "${PROXY_UID:-1000}:${PROXY_GID:-1000}"
     mem_limit: ${PROXY_MEMORY:-256m}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /config:rw,noexec,nosuid,nodev,size=4m,mode=0700,uid=${PROXY_UID:-1000},gid=${PROXY_GID:-1000}
+      - /data:rw,noexec,nosuid,nodev,size=4m,mode=0700,uid=${PROXY_UID:-1000},gid=${PROXY_GID:-1000}
     environment:
       CRM_HOST: ${CRM_HOST:?Set CRM_HOST}
       FORECAST_HOST: ${FORECAST_HOST:?Set FORECAST_HOST}

@@ -35,7 +35,7 @@ def main():
     project = place.name
     env = {
         "COMPOSE_PROJECT_NAME": project, "CRM_IMAGE": f"{project}-crm:0.0.0",
-        "FORECAST_IMAGE": f"{project}-forecast:0.0.0", "PROXY_IMAGE": "caddy:2.11.9-alpine",
+        "FORECAST_IMAGE": f"{project}-forecast:0.0.0", "PROXY_IMAGE": "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
         "BREWSTACK_DEV_CRM_DIR": args.crm, "BREWSTACK_DEV_FORECAST_DIR": args.forecast,
         "CRM_DATA_DIR": place/"crm", "FORECAST_DATA_DIR": place/"forecast",
         "FORECAST_BACKUP_DIR": place/"forecast-backup", "CRM_CA_DIR": place/"ca",
