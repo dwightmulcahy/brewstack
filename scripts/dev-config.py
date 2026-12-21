@@ -37,9 +37,16 @@ def fixture_directory():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--crm", required=True, type=checkout)
-    parser.add_argument("--forecast", required=True, type=checkout)
+    parser.add_argument("--crm", type=checkout)
+    parser.add_argument("--forecast", type=checkout)
+    parser.add_argument("--image-fixture", action="store_true",
+                        help="prepare only synthetic storage and credentials, without source checkouts")
     args = parser.parse_args()
+    if args.image_fixture:
+        if args.crm or args.forecast:
+            parser.error("image fixture does not accept source checkouts")
+    elif not (args.crm and args.forecast):
+        parser.error("provide both source checkouts, or use --image-fixture")
     os.umask(0o077)
     if not os.getuid() or not os.getgid():
         parser.error("run as a non-root user so fixture service identities stay non-root")
@@ -50,11 +57,12 @@ def main():
     env = {
         "COMPOSE_PROJECT_NAME": project, "CRM_IMAGE": f"{project}-crm:0.0.0",
         "FORECAST_IMAGE": f"{project}-forecast:0.0.0", "PROXY_IMAGE": f"{project}-proxy:0.0.0",
-        "BREWSTACK_DEV_CRM_DIR": args.crm, "BREWSTACK_DEV_FORECAST_DIR": args.forecast,
         "CRM_DATA_DIR": place/"crm", "FORECAST_DATA_DIR": place/"forecast",
         "FORECAST_BACKUP_DIR": place/"forecast-backup", "CRM_CA_DIR": place/"ca",
         "HTTPS_BIND": "127.0.0.1", "HTTPS_PORT": "18443",
     }
+    if not args.image_fixture:
+        env.update(BREWSTACK_DEV_CRM_DIR=args.crm, BREWSTACK_DEV_FORECAST_DIR=args.forecast)
     env.update(zip(("CRM_HOST", "FORECAST_HOST", "FORECAST_API_HOST"), HOSTS))
     for service in ("CRM", "FORECAST", "PROXY"):
         env[service+"_UID"], env[service+"_GID"] = os.getuid(), os.getgid()
@@ -84,7 +92,8 @@ def main():
         "-f", str(ROOT/"compose.dev.yaml"),
     ]
     print(f"Fixture ready at {place}. No containers started.")
-    print("On a disposable Docker host: " + shlex.join(cmd + ["up", "--build", "-d"]))
+    if not args.image_fixture:
+        print("On a disposable Docker host: " + shlex.join(cmd + ["up", "--build", "-d"]))
     print("Set only local test DNS (or use curl --resolve) for the .test names.")
 
 

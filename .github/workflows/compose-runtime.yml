@@ -4,32 +4,50 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      proxy_image:
+        description: "Optional owner-published ghcr.io/dwightmulcahy/brewstack-proxy digest"
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   smoke:
-    name: Native Compose smoke (${{ matrix.arch }})
+    name: Native Compose smoke (${{ matrix.arch }})${{ matrix.mode == 'published-apps' && ' / published apps' || '' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
             runner: ubuntu-24.04
+            mode: source
           - arch: arm64
             runner: ubuntu-24.04-arm
+            mode: source
+          - arch: amd64
+            runner: ubuntu-24.04
+            mode: published-apps
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            mode: published-apps
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.mode == 'source'
         with:
           repository: dwightmulcahy/brewcrm
           ref: 9a6d69d9ad055b52f0830f4c9164103cbe0477b5
           path: .runtime/crm
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.mode == 'source'
         with:
           repository: dwightmulcahy/BrewForecast
           ref: 2c8c9a3b00602e45971343f2418855314669171c
@@ -41,16 +59,34 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver: docker
+      - name: Read an owner-published private proxy
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.mode == 'published-apps' && inputs.proxy_image != ''
+        env:
+          GHCR_READ_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_READ_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Run disposable Compose project
         id: stack
         env:
           FIXTURE_ARCH: ${{ matrix.arch }}
-        run: python tests/integration/compose_runtime.py --arch "$FIXTURE_ARCH" --crm .runtime/crm --forecast .runtime/forecast --github-output "$GITHUB_OUTPUT" --resource-output "$RUNNER_TEMP/brewstack-resources.json"
+          FIXTURE_MODE: ${{ matrix.mode }}
+          PROXY_CANDIDATE: ${{ inputs.proxy_image }}
+        run: |
+          set -euo pipefail
+          flags=(--arch "$FIXTURE_ARCH" --github-output "$GITHUB_OUTPUT" --resource-output "$RUNNER_TEMP/brewstack-resources.json")
+          if [[ "$FIXTURE_MODE" == source ]]; then
+            flags+=(--crm .runtime/crm --forecast .runtime/forecast)
+          else
+            flags+=(--candidate-set config/release-candidates.json)
+            if [[ -n "$PROXY_CANDIDATE" ]]; then
+              flags+=(--proxy-image "$PROXY_CANDIDATE")
+            fi
+          fi
+          python tests/integration/compose_runtime.py "${flags[@]}"
       - name: Save bounded synthetic resource measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: brewstack-resources-${{ matrix.arch }}
+          name: brewstack-resources-${{ matrix.arch }}-${{ matrix.mode }}
           path: ${{ runner.temp }}/brewstack-resources.json
           if-no-files-found: ignore
           retention-days: 14
@@ -84,3 +120,6 @@ jobs:
           scanners: vuln
           vuln-type: os,library
           severity: CRITICAL,HIGH
+      - name: Clear registry login
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && matrix.mode == 'published-apps' && inputs.proxy_image != ''
+        run: docker logout ghcr.io

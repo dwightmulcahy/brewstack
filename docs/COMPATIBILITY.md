@@ -1,24 +1,56 @@
 # Compatibility and acceptance ledger
 
-| Component | Verified public image | Supports this stack's required file-backed secrets? |
+The production allowlist is `config/compatibility.json`. It remains closed
+until a complete image set is accepted. The separate
+`config/release-candidates.json` file is for disposable CI only.
+
+| Component | Published candidate | Source revision |
 |---|---|---|
-| BrewCRM | `ghcr.io/dwightmulcahy/brewcrm:0.8.0@sha256:5613f6b797b54b20f8872f06ba7fded0603c6cc4f002f20e871969743e35fce0` | No, requires a subsequent owner-published release |
-| BrewForecast | `ghcr.io/dwightmulcahy/brewforecast:0.2.0@sha256:38bbd52034ff0925bedc3851c12e1e9acf667a9e9b27c48fc9569ac7914a8297` | No, requires a subsequent owner-published release |
-| Caddy | No approved release pin; patched source build is disposable | Official 2.11.9 Alpine runtime did not pass the image scan |
+| BrewCRM | [v0.9.0](https://github.com/dwightmulcahy/brewcrm/releases/tag/v0.9.0) | `9a6d69d9ad055b52f0830f4c9164103cbe0477b5` (native secret files) |
+| BrewForecast | [v0.3.0](https://github.com/dwightmulcahy/BrewForecast/releases/tag/v0.3.0) | `2c8c9a3b00602e45971343f2418855314669171c` (native secret files and projection v2) |
+| BrewStack proxy | No approved published image | Locked build in `proxy-image/` |
 
-Both app registry index digests were independently verified for Linux AMD64
-and ARM64. Manifest availability is not runtime validation. BrewForecast
-0.2.0 includes projection v2; 0.1.2 does not. No production image version with
-the required secret-file work is assumed or prefilled.
+Both candidate app indexes were fetched from GHCR, checked against their
+reported digests, and verified to contain Linux AMD64 and ARM64 manifests.
+The OCI revision label on each platform matches the source revision above.
+Registry availability is not runtime acceptance. CI exercises the exact app
+digests using synthetic mounted secrets, a real TLS connection, both projection
+versions, native backups with a separate restored-data startup and path rollback,
+and the existing restart, network isolation and security scan gates. The
+recovery drill is same-version and does not prove cross-version rollback.
+Without a proxy digest supplied to the workflow, CI uses a locally built proxy;
+that result does **not** accept a published proxy or the final set.
 
-- Verified locally: base/POS/dev Compose models; real Caddy routing, TLS,
-  forwarding protections and negative cases; storage and backup verification
-  against disposable fixtures. Real app HTTPS contract verified separately.
-- Requires CI repository setup: merge and protect the BrewStack configurations,
-  run full stack on AMD64 and native ARM64 using approved app revisions, scan
-  both app and proxy images, verify read-only runtime and secrets isolation in
-  actual Docker, and verify operational thresholds.
-- Not yet implemented or fully accepted: coordinated native backup creation and
-  retention, migration preserving all business invariants, safe tested upgrades
-  and rollback, monitoring, dashboard, resource baselines and physical QNAP
-  compatibility. A backup drill does not prove live migration or recovery.
+## Publishing the proxy (owner only)
+
+Choose the accepted BrewStack commit, use a clean checkout of that commit on a
+disposable builder with native builders for both target platforms, and sign in
+to GHCR with your package-publishing credentials. Choose a new, immutable
+version tag. From the checkout, run these steps only when you intend to
+publish; CI does not run them automatically:
+
+```sh
+set -eu
+test -z "$(git status --porcelain)"
+repo=ghcr.io/dwightmulcahy/brewstack-proxy
+version=REPLACE_WITH_NEW_VERSION
+test "$version" != REPLACE_WITH_NEW_VERSION
+revision=$(git rev-parse HEAD)
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --label "org.opencontainers.image.source=https://github.com/dwightmulcahy/brewstack" \
+  --label "org.opencontainers.image.revision=$revision" \
+  --provenance=mode=max --sbom=true \
+  --tag "$repo:$version" --push proxy-image
+docker buildx imagetools inspect "$repo:$version"
+```
+
+Record the index digest, per-platform digests and source revision in the
+[release acceptance issue](https://github.com/dwightmulcahy/brewstack/issues/4).
+Keep the package private. Give the BrewStack repository read access under the
+package’s Actions access settings; only a manual run from main uses a temporary
+read-only GitHub token for the proxy pull. In **Native Compose runtime**, use
+**Run workflow** on main with `proxy_image` set to `ghcr.io/dwightmulcahy/brewstack-proxy@sha256:…`
+(the index digest, not the tag). Verify the two published-apps jobs exercised
+all three digests and passed strict image scans. Also require a disposable
+native backup/restore and migration/rollback acceptance on that set before
+changing the allowlist. Hardware and firewall preflight are separate.
