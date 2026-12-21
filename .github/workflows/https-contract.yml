@@ -46,3 +46,12 @@ jobs:
           export PB_BIN="$(".contract/crm/scripts/fetch-pocketbase.sh")"
           export PYTHONPATH="$PWD/.contract/forecast"
           python tests/integration/https_contract.py --crm-checkout .contract/crm
+      - name: Recover both apps from real native backups
+        shell: bash
+        run: |
+          python tests/integration/native_recovery.py \
+            --pocketbase "$(".contract/crm/scripts/fetch-pocketbase.sh")" \
+            --crm-source .contract/crm --forecast-source .contract/forecast \
+            --crm-pin 27adb204259079a34026ded59c07482330dae886 \
+            --forecast-pin bd0d62d1b1a1ac25efb53dc56268b8d92cc7285c \
+            --forecast-schema 20 --migration-tool scripts/verify-migration.py

@@ -7,6 +7,8 @@ storage. This is an implementation checkpoint, not a production-ready release.
 - [Compatibility and acceptance](docs/COMPATIBILITY.md): what was verified and what still blocks production.
 - [QNAP setup](docs/QNAP.md): network, trust, file ownership and storage checks.
 - [Backup verification and restore drill](docs/BACKUP-BUNDLE.md): verify independent app backups without restoring over live data.
+- [Native recovery test](docs/NATIVE-RECOVERY-TEST.md): restore real synthetic app backups and verify recovered data.
+- [Backup retention planning](docs/BACKUP-RETENTION.md): check complete archives and plan retention without deleting backups.
 - [Offline migration verification](docs/MIGRATION-VERIFY.md): compare two disposable restores without exposing their data.
 - [Read-only diagnostics](docs/STATUS.md): inspect runtime health and local backup/certificate evidence.
 - [Host operations](docs/HOST-OPS.md): secure provisioning and path validation.

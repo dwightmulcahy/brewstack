@@ -13,14 +13,14 @@ authenticate to production, set up a schedule, or recreate a deployment.
    uploads. If uploads are stored outside PocketBase's backup scope, protect
    that store separately.
 3. With BrewForecast's configured backup volume available, invoke its native
-   online backup and verify commands inside its web service. Substitute the
-   actual in-container backups mount path and a new filename. The native
+   online backup and verify commands inside its worker service. The web
+   service intentionally does not mount backup storage. Use a new filename. The native
    command uses the SQLite backup API, including committed WAL transactions.
 
    ```sh
-   docker compose exec -T brewforecast /opt/venv/bin/python \
+   docker compose exec -T brewforecast-worker /opt/venv/bin/python \
      -m brewforecast.backup backup /backups/brewforecast-YYYYMMDDTHHMMSSZ.sqlite3
-   docker compose exec -T brewforecast /opt/venv/bin/python \
+   docker compose exec -T brewforecast-worker /opt/venv/bin/python \
      -m brewforecast.backup verify /backups/brewforecast-YYYYMMDDTHHMMSSZ.sqlite3
    ```
 
