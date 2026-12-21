@@ -2,6 +2,10 @@ name: ${COMPOSE_PROJECT_NAME:-brewstack}
 
 x-hardened: &hardened
   init: true
+  labels:
+    updock.enable: "${BREWSTACK_UPDOCK_DISCOVER:-false}"
+    updock.monitor-only: "true"
+    updock.protected: "true"
   read_only: true
   restart: unless-stopped
   cap_drop: [ALL]
