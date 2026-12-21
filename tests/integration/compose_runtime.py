@@ -11,10 +11,12 @@ import re
 import shutil
 import socket
 import ssl
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 import resource_sample
 
@@ -97,9 +99,13 @@ class Fixture:
                         "-f", str(ROOT / "compose.yaml"))
         if pins:
             self.vars.update(pins)
-            dotenv.write_text("".join(f"{key}='{value}'\n" for key, value in self.vars.items()))
+            self.write_env()
         else:
             self.command += ("-f", str(ROOT / "compose.dev.yaml"))
+
+    def write_env(self):
+        (self.place / "stack.env").write_text(
+            "".join(f"{key}='{value}'\n" for key, value in self.vars.items()), encoding="utf-8")
 
     def prepare_images(self):
         if not self.pins:
@@ -219,6 +225,73 @@ class Fixture:
             "crm_projection_v2": projection,
         }, env())
 
+    def recovery_drill(self, verify_recovered):
+        """Back up running candidates, then start them on separate restored data."""
+        require(self.pins, "Recovery needs an exact app digest set")
+        bundle = self.place / "bundle"
+        bundle.mkdir(mode=0o700)
+        pb_user = self.expect(200, CRM, "/api/collections/_superusers/auth-with-password",
+                              method="POST", data={"identity": self.secret("CRM_PB_EMAIL_SECRET"),
+                                                   "password": self.secret("CRM_PB_PASSWORD_SECRET")})
+        filename = "brewstack-recovery.zip"
+        self.expect((200, 204), CRM, "/api/backups", method="POST",
+                    data={"name": filename}, auth=pb_user["token"])
+        crm_backup = Path(self.vars["CRM_DATA_DIR"]) / "backups" / filename
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            try:
+                with zipfile.ZipFile(crm_backup) as archive:
+                    require("data.db" in archive.namelist() and archive.testzip() is None,
+                            "BrewCRM backup did not contain a complete native database")
+                break
+            except (FileNotFoundError, zipfile.BadZipFile):
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("CRM native ZIP did not become available")
+        shutil.copyfile(crm_backup, bundle / "brewcrm.zip")
+        (bundle / "brewcrm.zip").chmod(0o600)
+
+        for action in ("backup", "verify"):
+            self.compose("exec", "-T", "brewforecast-worker", "/opt/venv/bin/python", "-m",
+                         "brewforecast.backup", action, "/backups/acceptance.sqlite3",
+                         "--database", "/data/brewforecast.sqlite3")
+        forecast_backup = bundle / "brewforecast.sqlite3"
+        shutil.copyfile(Path(self.vars["FORECAST_BACKUP_DIR"]) / "acceptance.sqlite3", forecast_backup)
+        forecast_backup.chmod(0o600)
+        with sqlite3.connect(forecast_backup.as_uri() + "?mode=ro&immutable=1", uri=True) as db:
+            schema, = db.execute("PRAGMA user_version").fetchone()
+        common = ("--crm-version", self.pins["CRM_IMAGE"].split("@")[1].replace(":", "-", 1),
+                  "--forecast-version", self.pins["FORECAST_IMAGE"].split("@")[1].replace(":", "-", 1),
+                  "--forecast-schema", str(schema))
+        tool = str(ROOT / "scripts/backup-bundle.py")
+        execute(sys.executable, tool, "seal", str(bundle), *common)
+        execute(sys.executable, tool, "verify", str(bundle), *common)
+        reference = self.place / "brewstack-drill-reference"
+        target = self.place / "brewstack-drill-candidate"
+        for output in (reference, target):
+            execute(sys.executable, tool, "restore-drill", str(bundle), str(output), *common)
+        execute(sys.executable, str(ROOT / "scripts/verify-migration.py"), str(reference), str(target),
+                "--offline-confirmed")
+
+        before = {key: self.vars[key] for key in ("CRM_DATA_DIR", "FORECAST_DATA_DIR", "FORECAST_BACKUP_DIR")}
+        isolated_backups = self.place / "restored-backups"
+        isolated_backups.mkdir(mode=0o700)
+        self.compose("down", "--volumes", "--remove-orphans")
+        self.vars.update(CRM_DATA_DIR=target / "brewcrm", FORECAST_DATA_DIR=target / "brewforecast",
+                         FORECAST_BACKUP_DIR=isolated_backups)
+        self.write_env()
+        self.compose("up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180")
+        self.inspect()
+        verify_recovered()
+        # Undo only the fixture path switch. Never try an older binary on newer data.
+        self.compose("down", "--volumes", "--remove-orphans")
+        self.vars.update(before)
+        self.write_env()
+        self.compose("up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180")
+        self.inspect()
+        verify_recovered()
+        print("Native app backups restored into separate mounts; both apps verified before and after path rollback.")
+
     def verify(self):
         for host in (CRM, FORECAST):
             self.expect(200, host, "/health")
@@ -271,6 +344,11 @@ class Fixture:
         require(all(original[s] != recreated[s] for s in NAMES), "Some containers were not recreated")
         verify_account(self.crm_token())
         verify_beer()
+        if self.pins:
+            def verify_recovered():
+                verify_account(self.crm_token())
+                verify_beer()
+            self.recovery_drill(verify_recovered)
 
 
 def run(args):

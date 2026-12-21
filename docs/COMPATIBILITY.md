@@ -14,7 +14,9 @@ Both candidate app indexes were fetched from GHCR, checked against their
 reported digests, and verified to contain Linux AMD64 and ARM64 manifests.
 Registry availability is not runtime acceptance. CI exercises the exact app
 digests using synthetic mounted secrets, a real TLS connection, both projection
-versions, and the existing restart, network isolation and security scan gates.
+versions, native backups with a separate restored-data startup and path rollback,
+and the existing restart, network isolation and security scan gates. The
+recovery drill is same-version and does not prove cross-version rollback.
 Without a proxy digest supplied to the workflow, CI uses a locally built proxy;
 that result does **not** accept a published proxy or the final set.
 
