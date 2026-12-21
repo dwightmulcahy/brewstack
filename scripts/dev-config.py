@@ -21,6 +21,20 @@ def checkout(value):
     return p
 
 
+def fixture_directory():
+    # Use one unique name for both the temporary directory and OCI image
+    # repositories. tempfile.mkdtemp may insert an invalid trailing "_".
+    parent = Path(tempfile.gettempdir()).resolve()
+    for _ in range(10):
+        candidate = parent / ("brewstack-dev-" + secrets.token_hex(12))
+        try:
+            candidate.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError("could not allocate a unique fixture directory")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crm", required=True, type=checkout)
@@ -29,7 +43,7 @@ def main():
     os.umask(0o077)
     if not os.getuid() or not os.getgid():
         parser.error("run as a non-root user so fixture service identities stay non-root")
-    place = Path(tempfile.mkdtemp(prefix="brewstack-dev-"))
+    place = fixture_directory()
     for name in ("crm", "forecast", "forecast-backup", "ca", "tls", "secrets"):
         place.joinpath(name).mkdir()
     project = place.name
