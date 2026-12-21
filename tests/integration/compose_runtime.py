@@ -14,6 +14,9 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
+
+import resource_sample
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ("brewcrm", "brewforecast", "brewforecast-worker", "brew-proxy")
@@ -152,6 +155,25 @@ class Fixture:
         require(report["certificate"]["status"] == "expiration-only",
                 "Status could not report the fixture certificate expiration")
 
+    def sample_resources(self, cold_start_ms, containers):
+        crm = self.crm_token()
+        pair = self.secret("FORECAST_USERNAME_SECRET") + ":" + self.secret("FORECAST_PASSWORD_SECRET")
+        forecast = "Basic " + base64.b64encode(pair.encode()).decode()
+
+        def crm_health():
+            self.expect(200, CRM, "/health")
+            return True
+
+        def projection():
+            result = self.expect(200, CRM, PROJECTION, method="POST", data={"version": 2}, auth=crm)
+            return result["status"] == "stale-pos" and result["data"]["version"] == 2
+
+        return resource_sample.sample(cold_start_ms, containers, {
+            "crm_health": crm_health,
+            "forecast_beers": lambda: isinstance(self.expect(200, FORECAST, "/api/beers", auth=forecast), list),
+            "crm_projection_v2": projection,
+        }, env())
+
     def verify(self):
         for host in (CRM, FORECAST):
             self.expect(200, host, "/health")
@@ -222,9 +244,14 @@ def run(args):
         stack = Fixture(place, args.arch)
         stack.compose("config", "--quiet")
         stack.compose("--parallel", "1", "build", "brewcrm", "brewforecast", "brew-proxy")
+        started = time.monotonic()
         stack.compose("up", "--no-build", "--wait", "--wait-timeout", "180")
-        stack.inspect()
+        cold_start_ms = resource_sample.duration_ms(started, time.monotonic())
+        containers = stack.inspect()
         stack.verify_status()
+        if args.resource_output:
+            report = stack.sample_resources(cold_start_ms, containers)
+            args.resource_output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         stack.verify()
         if args.github_output:
             aliases = {"brewcrm": "crm_image", "brewforecast": "forecast_image", "brew-proxy": "proxy_image"}
@@ -250,5 +277,6 @@ if __name__ == "__main__":
     parser.add_argument("--crm", type=Path, required=True)
     parser.add_argument("--forecast", type=Path, required=True)
     parser.add_argument("--arch", choices=("amd64", "arm64"), required=True)
+    parser.add_argument("--resource-output", type=Path, help="write bounded synthetic numeric samples only")
     parser.add_argument("--github-output", type=Path, help="append only validated immutable local image IDs")
     run(parser.parse_args())

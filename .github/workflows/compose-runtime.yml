@@ -45,7 +45,15 @@ jobs:
         id: stack
         env:
           FIXTURE_ARCH: ${{ matrix.arch }}
-        run: python tests/integration/compose_runtime.py --arch "$FIXTURE_ARCH" --crm .runtime/crm --forecast .runtime/forecast --github-output "$GITHUB_OUTPUT"
+        run: python tests/integration/compose_runtime.py --arch "$FIXTURE_ARCH" --crm .runtime/crm --forecast .runtime/forecast --github-output "$GITHUB_OUTPUT" --resource-output "$RUNNER_TEMP/brewstack-resources.json"
+      - name: Save bounded synthetic resource measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: brewstack-resources-${{ matrix.arch }}
+          path: ${{ runner.temp }}/brewstack-resources.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Scan tested BrewCRM image for fixable high and critical findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
