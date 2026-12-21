@@ -12,6 +12,7 @@ until a complete image set is accepted. The separate
 
 Both candidate app indexes were fetched from GHCR, checked against their
 reported digests, and verified to contain Linux AMD64 and ARM64 manifests.
+The OCI revision label on each platform matches the source revision above.
 Registry availability is not runtime acceptance. CI exercises the exact app
 digests using synthetic mounted secrets, a real TLS connection, both projection
 versions, native backups with a separate restored-data startup and path rollback,
@@ -45,9 +46,10 @@ docker buildx imagetools inspect "$repo:$version"
 
 Record the index digest, per-platform digests and source revision in the
 [release acceptance issue](https://github.com/dwightmulcahy/brewstack/issues/4).
-Ensure the package is readable by the CI runners without distributing a
-write-capable credential. In **Native Compose runtime**, use **Run workflow**
-with `proxy_image` set to `ghcr.io/dwightmulcahy/brewstack-proxy@sha256:…`
+Keep the package private. Give the BrewStack repository read access under the
+package’s Actions access settings; only a manual run from main uses a temporary
+read-only GitHub token for the proxy pull. In **Native Compose runtime**, use
+**Run workflow** on main with `proxy_image` set to `ghcr.io/dwightmulcahy/brewstack-proxy@sha256:…`
 (the index digest, not the tag). Verify the two published-apps jobs exercised
 all three digests and passed strict image scans. Also require a disposable
 native backup/restore and migration/rollback acceptance on that set before
