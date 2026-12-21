@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Exercise a synthetic BrewStack Compose project, never a live installation."""
+import argparse
+import base64
+import http.client
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+NAMES = ("brewcrm", "brewforecast", "brewforecast-worker", "brew-proxy")
+CRM, FORECAST, PRIVATE = ("crm.brewstack.test", "forecast.brewstack.test", "forecast-api.brewstack.test")
+ACCOUNTS = "/api/collections/accounts/records"
+PROJECTION = "/api/crm/v1/wholesale"
+
+
+def require(valid, message):
+    if not valid:
+        raise RuntimeError(message)
+
+
+def env():
+    allowed = ("PATH", "HOME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "TMPDIR")
+    result = {name: os.environ[name] for name in allowed if name in os.environ}
+    result["DOCKER_HOST"] = "unix:///var/run/docker.sock"
+    return result
+
+
+def execute(*args, capture=False):
+    return subprocess.run(args, cwd=ROOT, env=env(), check=True, text=True, capture_output=capture).stdout
+
+
+class LocalHTTPS(http.client.HTTPSConnection):
+    """Bind the transport to localhost without disabling TLS hostname checks."""
+    def connect(self):
+        sock = socket.create_connection(("127.0.0.1", self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+
+class Fixture:
+    def __init__(self, place, arch):
+        self.place, self.arch = place, arch
+        self.vars = {}
+        self.images = {}
+        dotenv = place / "stack.env"
+        for line in dotenv.read_text().splitlines():
+            m = re.fullmatch(r"([A-Z0-9_]+)='([^'\r\n]*)'", line)
+            require(m and m[1] not in self.vars, "Invalid synthetic fixture environment")
+            self.vars[m[1]] = m[2]
+        require(self.vars["COMPOSE_PROJECT_NAME"] == place.name and self.vars["HTTPS_BIND"] == "127.0.0.1",
+                "Refusing to use a non-local project")
+        self.port = int(self.vars["HTTPS_PORT"])
+        self.trust = ssl.create_default_context(cafile=self.vars["PROXY_CERT_FILE"])
+        self.command = ("docker", "compose", "--project-name", place.name, "--env-file", str(dotenv),
+                        "-f", str(ROOT / "compose.yaml"), "-f", str(ROOT / "compose.dev.yaml"))
+
+    def compose(self, *args, capture=False):
+        return execute(*self.command, *args, capture=capture)
+
+    def secret(self, key):
+        source = Path(self.vars[key]).resolve()
+        require(source.is_relative_to(self.place), "Refusing a credential outside the fixture")
+        return source.read_text().strip()
+
+    def expect(self, expected, host, path, *, method="GET", data=None, auth=None, csrf=False, trust=None):
+        h = {}
+        if auth:
+            h["Authorization"] = auth
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        if csrf:
+            h["X-BrewForecast-Request"] = "1"
+        c = LocalHTTPS(host, self.port, timeout=16, context=trust or self.trust)
+        try:
+            c.request(method, path, json.dumps(data) if data is not None else None, h)
+            response = c.getresponse()
+            raw = response.read()
+            require(response.status in expected if isinstance(expected, tuple) else response.status == expected,
+                    f"{host}{path} returned {response.status}, not {expected}")
+            return json.loads(raw) if response.headers.get_content_type() == "application/json" else None
+        finally:
+            c.close()
+
+    def crm_token(self):
+        return self.expect(200, CRM, "/api/collections/users/auth-with-password", method="POST",
+                           data={"identity": self.secret("CRM_ADMIN_EMAIL_SECRET"),
+                                 "password": self.secret("CRM_ADMIN_PASSWORD_SECRET")})["token"]
+
+    def inspect(self):
+        state = {}
+        networks_by_service = {
+            "brewcrm": {"crm_backend", "crm_egress"},
+            "brewforecast": {"forecast_backend"},
+            "brewforecast-worker": {"worker_isolated"},
+            "brew-proxy": {"proxy_ingress", "crm_backend", "forecast_backend"},
+        }
+        for service in NAMES:
+            cid = self.compose("ps", "-q", service, capture=True).strip()
+            require(cid, f"{service} is not running")
+            state[service] = cid
+            c, = json.loads(execute("docker", "inspect", cid, capture=True))
+            image, = json.loads(execute("docker", "image", "inspect", c["Image"], capture=True))
+            image_id = image["Id"]
+            require(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) and c["Image"] == image_id,
+                    f"{service} did not resolve to an immutable local image")
+            require(self.images.setdefault(service, image_id) == image_id,
+                    f"{service} changed images during the test")
+            cfg = c["HostConfig"]
+            require((image["Os"], image["Architecture"]) == ("linux", self.arch), f"{service} image is not native")
+            require(cfg["ReadonlyRootfs"] and not cfg["Privileged"] and "ALL" in cfg["CapDrop"],
+                    f"{service} lost runtime hardening")
+            require(any(x.startswith("no-new-privileges") for x in cfg["SecurityOpt"]),
+                    f"{service} can acquire new privileges")
+            require(c["Config"]["User"].split(":")[0] not in {"", "root", "0"}, f"{service} runs as root")
+            require(c["State"]["Health"]["Status"] == "healthy", f"{service} is not healthy")
+            bindings = cfg["PortBindings"] or {}
+            expected = {"8443/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.port)}]} if service == "brew-proxy" else {}
+            require(bindings == expected, f"{service} published unexpected host ports")
+            expected_networks = {f"{self.place.name}_{net}" for net in networks_by_service[service]}
+            require(set(c["NetworkSettings"]["Networks"]) == expected_networks, f"{service} is not isolated")
+            for mount in c["Mounts"]:
+                where = mount["Destination"]
+                require(where != "/var/run/docker.sock", f"{service} has Docker control")
+                if where.startswith("/run/secrets/"):
+                    require(not mount["RW"] and service != "brewforecast-worker",
+                            f"{service} received an unexpected writable or application secret mount")
+        return state
+
+    def verify_status(self):
+        status_tool = ROOT / "scripts/status.py"
+        if not status_tool.is_file():
+            return
+        report = json.loads(execute(
+            sys.executable, str(status_tool), "--project", self.place.name,
+            "--compose-file", str(ROOT / "compose.yaml"), "--env-file", str(self.place / "stack.env"),
+            "--certificate", self.vars["PROXY_CERT_FILE"], capture=True,
+        ))
+        require(report["stack"]["status"] == "healthy" and set(report["stack"]["services"]) == set(NAMES),
+                "Read-only stack diagnostics do not match observed runtime")
+        require(report["certificate"]["status"] == "expiration-only",
+                "Status could not report the fixture certificate expiration")
+
+    def verify(self):
+        for host in (CRM, FORECAST):
+            self.expect(200, host, "/health")
+        try:
+            self.expect(200, CRM, "/health", trust=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        except ssl.SSLCertVerificationError:
+            pass
+        else:
+            raise RuntimeError("Proxy was trusted without the fixture CA")
+        self.expect(401, FORECAST, "/api/beers")
+        self.expect((401, 403), CRM, PROJECTION, method="POST", data={})
+        crm = self.crm_token()
+        pair = self.secret("FORECAST_USERNAME_SECRET") + ":" + self.secret("FORECAST_PASSWORD_SECRET")
+        forecast = "Basic " + base64.b64encode(pair.encode()).decode()
+        bearer = "Bearer " + self.secret("CRM_WHOLESALE_SECRET")
+        for ver in (1, 2):
+            path = f"/api/v{ver}/wholesale/projection"
+            self.expect(404, FORECAST, path, method="POST", data={"events": []}, auth=bearer, csrf=True)
+            result = self.expect(200, CRM, PROJECTION, method="POST", data={"version": ver}, auth=crm)
+            require(result["status"] == "stale-pos" and result["data"]["version"] == ver,
+                    f"CRM could not reach private HTTPS projection v{ver}")
+        self.expect(404, FORECAST, "/api/v2/wholesale/reservations", method="POST", data={}, auth=bearer, csrf=True)
+        self.expect(404, PRIVATE, "/api/v1/wholesale/projection", method="POST", data={"events": []}, auth=bearer, csrf=True)
+
+        account = self.expect((200, 201), CRM, ACCOUNTS, method="POST",
+                              data={"name": "Synthetic BrewStack account", "type": "bar"}, auth=crm)
+        beer = self.expect(201, FORECAST, "/api/beers", method="POST",
+                           data={"name": "Synthetic BrewStack beer"}, auth=forecast, csrf=True)
+
+        def verify_account(token):
+            row = self.expect(200, CRM, ACCOUNTS + "/" + account["id"], auth=token)
+            require(row["name"] == account["name"], "CRM lost the fixture account")
+
+        def verify_beer():
+            rows = self.expect(200, FORECAST, "/api/beers", auth=forecast)
+            require(any(r["id"] == beer["id"] and r["name"] == beer["name"] for r in rows), "Forecast lost the fixture beer")
+
+        self.compose("stop", "brewforecast")
+        verify_account(crm)
+        result = self.expect(200, CRM, PROJECTION, method="POST", data={"version": 2}, auth=crm)
+        require(result == {"status": "unavailable"}, "CRM fabricated availability during a Forecast outage")
+        self.compose("up", "--no-build", "--wait", "--wait-timeout", "180", "brewforecast")
+        self.compose("stop", "brewcrm")
+        verify_beer()
+        self.compose("restart", "brewforecast")
+        self.compose("up", "--no-build", "--wait", "--wait-timeout", "180")
+        original = self.inspect()
+        self.compose("up", "--force-recreate", "--no-build", "--wait", "--wait-timeout", "180")
+        recreated = self.inspect()
+        require(all(original[s] != recreated[s] for s in NAMES), "Some containers were not recreated")
+        verify_account(self.crm_token())
+        verify_beer()
+
+
+def run(args):
+    require(platform.system() == "Linux" and platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[args.arch],
+            "This runner does not have the requested native Linux architecture")
+    execute("docker", "version")
+    prep = execute(sys.executable, str(ROOT / "scripts/dev-config.py"), "--crm", str(args.crm),
+                   "--forecast", str(args.forecast), capture=True)
+    marker = re.search(r"^Fixture ready at (.+)\. No containers started\.$", prep, re.MULTILINE)
+    require(marker is not None, "Fixture generator did not return a local path")
+    place = Path(marker[1]).resolve(strict=True)
+    require(place.parent == Path(tempfile.gettempdir()).resolve() and place.name.startswith("brewstack-dev-"),
+            "Refusing a directory outside synthetic temporary storage")
+    stack = None
+    try:
+        stack = Fixture(place, args.arch)
+        stack.compose("config", "--quiet")
+        stack.compose("--parallel", "1", "build", "brewcrm", "brewforecast", "brew-proxy")
+        stack.compose("up", "--no-build", "--wait", "--wait-timeout", "180")
+        stack.inspect()
+        stack.verify_status()
+        stack.verify()
+        if args.github_output:
+            aliases = {"brewcrm": "crm_image", "brewforecast": "forecast_image", "brew-proxy": "proxy_image"}
+            with args.github_output.open("a", encoding="utf-8") as outputs:
+                for service, label in aliases.items():
+                    outputs.write(f"{label}={stack.images[service]}\n")
+        print(f"Native linux/{args.arch} Compose smoke passed: TLS, auth, routing, outages, restart and recreation.")
+    except BaseException:
+        if stack:
+            try:
+                stack.compose("ps", "--all")
+            except subprocess.CalledProcessError:
+                pass
+        raise
+    finally:
+        if stack:
+            stack.compose("down", "--volumes", "--remove-orphans")
+        shutil.rmtree(place)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--crm", type=Path, required=True)
+    parser.add_argument("--forecast", type=Path, required=True)
+    parser.add_argument("--arch", choices=("amd64", "arm64"), required=True)
+    parser.add_argument("--github-output", type=Path, help="append only validated immutable local image IDs")
+    run(parser.parse_args())

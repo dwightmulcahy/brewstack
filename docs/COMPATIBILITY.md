@@ -4,7 +4,7 @@
 |---|---|---|
 | BrewCRM | `ghcr.io/dwightmulcahy/brewcrm:0.8.0@sha256:5613f6b797b54b20f8872f06ba7fded0603c6cc4f002f20e871969743e35fce0` | No, requires a subsequent owner-published release |
 | BrewForecast | `ghcr.io/dwightmulcahy/brewforecast:0.2.0@sha256:38bbd52034ff0925bedc3851c12e1e9acf667a9e9b27c48fc9569ac7914a8297` | No, requires a subsequent owner-published release |
-| Caddy | `caddy:2.11.9-alpine` | TLS config exercised using the 2.11.9 standalone binary |
+| Caddy | No approved release pin; patched source build is disposable | Official 2.11.9 Alpine runtime did not pass the image scan |
 
 Both app registry index digests were independently verified for Linux AMD64
 and ARM64. Manifest availability is not runtime validation. BrewForecast
