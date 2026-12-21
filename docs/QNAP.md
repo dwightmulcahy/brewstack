@@ -36,8 +36,20 @@ Run `scripts/host-ops.py validate-storage` with the mount and database paths,
 then `scripts/validate.py`. The latter validates configuration, not live health.
 Use SSH when the Container Station UI cannot import the environment file or
 rejects long bind syntax; do not remove the safeguards to get an import working.
-Review pre-existing container ports and backup age before a manually approved
-cutover. Test the installed Compose engine's support for file-backed secrets,
+If the UI rejects resource settings such as `pids_limit`, `mem_limit` or
+`shm_size`, test the installed Compose CLI from a BrewStack checkout over SSH:
+
+```sh
+docker compose version
+docker compose --env-file tests/stack.env -f compose.yaml config --quiet
+```
+
+This only parses configuration. Never run `up` with `tests/stack.env`: its
+tags are fixtures, not approved images. If the CLI passes but UI import fails,
+use SSH for the later approved setup. If the CLI also fails, record the version
+and the sanitized parser error rather than stripping the limits. Before cutover,
+check the intended HTTPS listener (default 8443) in the host's listening socket
+table, not only in the Docker port list. Review backup age separately. Test the installed Compose engine's support for file-backed secrets,
 `create_host_path: false`, health conditions and numeric identities. No actual
 QNAP reboot, recovery, ACL, UI import or hardware startup has been verified.
 
