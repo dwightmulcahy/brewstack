@@ -30,6 +30,33 @@ def require(valid, message):
         raise RuntimeError(message)
 
 
+IMAGE_REPOS = {
+    "CRM_IMAGE": "ghcr.io/dwightmulcahy/brewcrm",
+    "FORECAST_IMAGE": "ghcr.io/dwightmulcahy/brewforecast",
+    "PROXY_IMAGE": "ghcr.io/dwightmulcahy/brewstack-proxy",
+}
+SERVICE_IMAGES = dict(zip(NAMES, ("CRM_IMAGE", "FORECAST_IMAGE", "FORECAST_IMAGE", "PROXY_IMAGE")))
+
+
+def checked_pin(key, value):
+    repo = IMAGE_REPOS[key]
+    require(isinstance(value, str) and re.fullmatch(re.escape(repo) + r"@sha256:[a-f0-9]{64}", value),
+            f"{key} must be an exact digest from {repo}")
+    return value
+
+
+def candidate_pins(path, proxy):
+    if path is None:
+        require(not proxy, "A proxy digest requires a candidate app set")
+        return {}
+    pins = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(pins, dict) and set(pins) == {"CRM_IMAGE", "FORECAST_IMAGE"},
+            "A candidate file must contain only the two app image digests")
+    if proxy:
+        pins["PROXY_IMAGE"] = proxy
+    return {key: checked_pin(key, value) for key, value in pins.items()}
+
+
 def env():
     allowed = ("PATH", "HOME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "TMPDIR")
     result = {name: os.environ[name] for name in allowed if name in os.environ}
@@ -53,8 +80,8 @@ class LocalHTTPS(http.client.HTTPSConnection):
 
 
 class Fixture:
-    def __init__(self, place, arch):
-        self.place, self.arch = place, arch
+    def __init__(self, place, arch, pins):
+        self.place, self.arch, self.pins = place, arch, pins
         self.vars = {}
         self.images = {}
         dotenv = place / "stack.env"
@@ -67,7 +94,21 @@ class Fixture:
         self.port = int(self.vars["HTTPS_PORT"])
         self.trust = ssl.create_default_context(cafile=self.vars["PROXY_CERT_FILE"])
         self.command = ("docker", "compose", "--project-name", place.name, "--env-file", str(dotenv),
-                        "-f", str(ROOT / "compose.yaml"), "-f", str(ROOT / "compose.dev.yaml"))
+                        "-f", str(ROOT / "compose.yaml"))
+        if pins:
+            self.vars.update(pins)
+            dotenv.write_text("".join(f"{key}='{value}'\n" for key, value in self.vars.items()))
+        else:
+            self.command += ("-f", str(ROOT / "compose.dev.yaml"))
+
+    def prepare_images(self):
+        if not self.pins:
+            self.compose("--parallel", "1", "build", "brewcrm", "brewforecast", "brew-proxy")
+            return
+        for image in self.pins.values():
+            execute("docker", "pull", image)
+        if "PROXY_IMAGE" not in self.pins:
+            execute("docker", "build", "--tag", self.vars["PROXY_IMAGE"], str(ROOT / "proxy-image"))
 
     def compose(self, *args, capture=False):
         return execute(*self.command, *args, capture=capture)
@@ -120,6 +161,10 @@ class Fixture:
                     f"{service} did not resolve to an immutable local image")
             require(self.images.setdefault(service, image_id) == image_id,
                     f"{service} changed images during the test")
+            pin = self.pins.get(SERVICE_IMAGES[service])
+            if pin:
+                pinned, = json.loads(execute("docker", "image", "inspect", pin, capture=True))
+                require(pinned["Id"] == image_id, f"{service} did not start the pulled digest")
             cfg = c["HostConfig"]
             require((image["Os"], image["Architecture"]) == ("linux", self.arch), f"{service} image is not native")
             require(cfg["ReadonlyRootfs"] and not cfg["Privileged"] and "ALL" in cfg["CapDrop"],
@@ -215,13 +260,13 @@ class Fixture:
         verify_account(crm)
         result = self.expect(200, CRM, PROJECTION, method="POST", data={"version": 2}, auth=crm)
         require(result == {"status": "unavailable"}, "CRM fabricated availability during a Forecast outage")
-        self.compose("up", "--no-build", "--wait", "--wait-timeout", "180", "brewforecast")
+        self.compose("up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", "brewforecast")
         self.compose("stop", "brewcrm")
         verify_beer()
         self.compose("restart", "brewforecast")
-        self.compose("up", "--no-build", "--wait", "--wait-timeout", "180")
+        self.compose("up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180")
         original = self.inspect()
-        self.compose("up", "--force-recreate", "--no-build", "--wait", "--wait-timeout", "180")
+        self.compose("up", "--force-recreate", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180")
         recreated = self.inspect()
         require(all(original[s] != recreated[s] for s in NAMES), "Some containers were not recreated")
         verify_account(self.crm_token())
@@ -231,9 +276,15 @@ class Fixture:
 def run(args):
     require(platform.system() == "Linux" and platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[args.arch],
             "This runner does not have the requested native Linux architecture")
+    pins = candidate_pins(args.candidate_set, args.proxy_image)
+    if pins:
+        require(args.crm is None and args.forecast is None, "Candidate mode rejects source app checkouts")
+        fixture_args = ("--image-fixture",)
+    else:
+        require(args.crm and args.forecast, "Source mode requires both checkouts")
+        fixture_args = ("--crm", str(args.crm), "--forecast", str(args.forecast))
     execute("docker", "version")
-    prep = execute(sys.executable, str(ROOT / "scripts/dev-config.py"), "--crm", str(args.crm),
-                   "--forecast", str(args.forecast), capture=True)
+    prep = execute(sys.executable, str(ROOT / "scripts/dev-config.py"), *fixture_args, capture=True)
     marker = re.search(r"^Fixture ready at (.+)\. No containers started\.$", prep, re.MULTILINE)
     require(marker is not None, "Fixture generator did not return a local path")
     place = Path(marker[1]).resolve(strict=True)
@@ -241,11 +292,11 @@ def run(args):
             "Refusing a directory outside synthetic temporary storage")
     stack = None
     try:
-        stack = Fixture(place, args.arch)
+        stack = Fixture(place, args.arch, pins)
         stack.compose("config", "--quiet")
-        stack.compose("--parallel", "1", "build", "brewcrm", "brewforecast", "brew-proxy")
+        stack.prepare_images()
         started = time.monotonic()
-        stack.compose("up", "--no-build", "--wait", "--wait-timeout", "180")
+        stack.compose("up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180")
         cold_start_ms = resource_sample.duration_ms(started, time.monotonic())
         containers = stack.inspect()
         stack.verify_status()
@@ -258,6 +309,10 @@ def run(args):
             with args.github_output.open("a", encoding="utf-8") as outputs:
                 for service, label in aliases.items():
                     outputs.write(f"{label}={stack.images[service]}\n")
+        for key, digest in pins.items():
+            print(f"Tested exact {key}: {digest}")
+        if pins and "PROXY_IMAGE" not in pins:
+            print("Proxy built locally; this is not full published-set acceptance.")
         print(f"Native linux/{args.arch} Compose smoke passed: TLS, auth, routing, outages, restart and recreation.")
     except BaseException:
         if stack:
@@ -274,8 +329,10 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--crm", type=Path, required=True)
-    parser.add_argument("--forecast", type=Path, required=True)
+    parser.add_argument("--crm", type=Path)
+    parser.add_argument("--forecast", type=Path)
+    parser.add_argument("--candidate-set", type=Path, help="test published app digests, not source builds")
+    parser.add_argument("--proxy-image", help="also test the published BrewStack proxy by digest")
     parser.add_argument("--arch", choices=("amd64", "arm64"), required=True)
     parser.add_argument("--resource-output", type=Path, help="write bounded synthetic numeric samples only")
     parser.add_argument("--github-output", type=Path, help="append only validated immutable local image IDs")
