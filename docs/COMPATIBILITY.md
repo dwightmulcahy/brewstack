@@ -18,71 +18,44 @@ digests using synthetic mounted secrets, a real TLS connection, both projection
 versions, native backups with a separate restored-data startup and path rollback,
 and the existing restart, network isolation and security scan gates. The
 recovery drill is same-version and does not prove cross-version rollback.
-Public CI always uses a locally built proxy and never authenticates to the
-private registry package. A green public run does **not** accept the published
-proxy or the final set.
+Ordinary public PR CI builds a local proxy with no registry credentials and
+does not approve any published proxy or final set.
 
-## Publishing the proxy (owner only)
+## Publishing the public proxy via release CI
 
-Choose the accepted BrewStack commit, use a clean checkout of that commit on a
-disposable builder with native builders for both target platforms, and sign in
-to GHCR with your package-publishing credentials. Choose a new, immutable
-version tag. From the checkout, run these steps only when you intend to
-publish; CI does not run them automatically:
+The public image contains only the compiled proxy and health probe. Keep all
+production configuration, TLS keys and secrets mounted at runtime, never in
+the build context or image.
 
-```sh
-set -eu
-test -z "$(git status --porcelain)"
-repo=ghcr.io/dwightmulcahy/brewstack-proxy
-version=REPLACE_WITH_NEW_VERSION
-test "$version" != REPLACE_WITH_NEW_VERSION
-revision=$(git rev-parse HEAD)
-docker buildx build --platform linux/amd64,linux/arm64 \
-  --label "org.opencontainers.image.revision=$revision" \
-  --provenance=mode=max --sbom=true \
-  --tag "$repo:$version" --push proxy-image
-docker buildx imagetools inspect "$repo:$version"
-```
+After the release workflow passes PR CI, use **Actions → Publish BrewStack
+proxy → Run workflow** on `main`. Select an unused numeric `MAJOR.MINOR.PATCH`
+version without a leading v. CI does not create Git releases or tags, nor does
+it overwrite existing version tags.
 
-Keep the GHCR package private and independent of the public BrewStack
-repository. Do not link it to that repository or add the repository under
-**Manage Actions access**. If it was already linked, verify visibility, disable
-inherited access, and remove the public repository's Actions access before
-acceptance. Do not put registry credentials in public CI.
+Both native builders test the actual locally built image alongside the exact
+published apps, pass the existing fixable HIGH/CRITICAL scan gates, and archive
+the tested proxy. Only the trusted manual main-branch publication job has
+package-write access; it checks the hashes, image IDs, source revision and
+native manifest digests before constructing the two-platform index.
 
-## Accepting the exact published set (owner only)
+**First publication only:** GHCR initially creates a private package. Open
+[Packages](https://github.com/dwightmulcahy?tab=packages) → brewstack-proxy →
+Package settings, and switch visibility to Public. This cannot be reversed.
+If the package already existed, confirm that this repository is connected for
+publication. No personal GitHub token is needed.
 
-Use two trusted disposable native Linux Docker hosts, one AMD64 and one ARM64,
-or an independently authorized private runner setup. Use no production data,
-secrets or NAS mounts. On each host, check out the reviewed BrewStack revision
-and inspect the private OCI index (including both native manifests, source
-revision and provenance) with a read-only owner-authorized registry login.
-Use a disposable account home for this test, sign in via Docker's password-stdin
-or credential helper, and don't save credentials as environment files or logs.
-Run the following on each host, choosing its matching architecture:
+## Accepting the exact published set
 
-```sh
-set -eu
-arch=amd64 # use arm64 on the native ARM64 host
-proxy=ghcr.io/dwightmulcahy/brewstack-proxy@sha256:REPLACE_WITH_INDEX_DIGEST
-docker buildx imagetools inspect "$proxy"
-results=$(mktemp)
-trap 'rm -f "$results"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-python3 tests/integration/compose_runtime.py --arch "$arch" \
-  --candidate-set config/release-candidates.json --proxy-image "$proxy" \
-  --github-output "$results"
-for label in crm_image forecast_image proxy_image; do
-  image=$(sed -n "s/^$label=//p" "$results")
-  test -n "$image"
-  trivy image --image-src docker --scanners vuln --vuln-type os,library \
-    --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
-done
-```
+The two post-publication native jobs authenticate to neither GHCR nor the
+production environment. They pull the exact published proxy digest anonymously,
+verify it matches the tested image configuration IDs, and repeat TLS, both
+projection versions, authentication, isolation, outage, restart, recovery and
+fixable HIGH/CRITICAL gates with the app candidates. If they failed on the
+first publication because the package was still private, make it public and
+choose **Re-run failed jobs**, not **Re-run all jobs**.
 
-This reproduces the current CI scan threshold: fixable HIGH and CRITICAL
-OS/library findings fail the run. Use a current Trivy vulnerability database.
-Record the index digest, platform digests, source revision and sanitized
-results from both hosts in the [release acceptance issue](https://github.com/dwightmulcahy/brewstack/issues/4).
-Never post credentials. Require both successful runs and a separate disposable
-cross-version migration and rollback rehearsal before changing the allowlist.
-The QNAP and firewall preflight is separate.
+Record the index digest, source revision, two platform digests, and successful
+workflow URL in [issue #4](https://github.com/dwightmulcahy/brewstack/issues/4).
+This remains a same-version recovery check. Cross-version migration/rollback
+and physical QNAP preflight are required separately before production approval.
+CI never edits the production compatibility allowlist or deploys services.

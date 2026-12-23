@@ -82,8 +82,9 @@ class LocalHTTPS(http.client.HTTPSConnection):
 
 
 class Fixture:
-    def __init__(self, place, arch, pins):
+    def __init__(self, place, arch, pins, proxy_revision=None):
         self.place, self.arch, self.pins = place, arch, pins
+        self.proxy_revision = proxy_revision
         self.vars = {}
         self.images = {}
         dotenv = place / "stack.env"
@@ -114,7 +115,11 @@ class Fixture:
         for image in self.pins.values():
             execute("docker", "pull", image)
         if "PROXY_IMAGE" not in self.pins:
-            execute("docker", "build", "--tag", self.vars["PROXY_IMAGE"], str(ROOT / "proxy-image"))
+            labels = []
+            if self.proxy_revision:
+                labels = ["--label", f"org.opencontainers.image.revision={self.proxy_revision}",
+                          "--label", "org.opencontainers.image.source=https://github.com/dwightmulcahy/brewstack"]
+            execute("docker", "build", *labels, "--tag", self.vars["PROXY_IMAGE"], str(ROOT / "proxy-image"))
 
     def compose(self, *args, capture=False):
         return execute(*self.command, *args, capture=capture)
@@ -355,6 +360,11 @@ def run(args):
     require(platform.system() == "Linux" and platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[args.arch],
             "This runner does not have the requested native Linux architecture")
     pins = candidate_pins(args.candidate_set, args.proxy_image)
+    if args.proxy_revision:
+        require(pins and "PROXY_IMAGE" not in pins, "Release revision requires a locally built candidate proxy")
+        require(re.fullmatch(r"[0-9a-f]{40}", args.proxy_revision)
+                and execute("git", "rev-parse", "HEAD", capture=True).strip() == args.proxy_revision,
+                "Release revision must match the checked-out commit")
     if pins:
         require(args.crm is None and args.forecast is None, "Candidate mode rejects source app checkouts")
         fixture_args = ("--image-fixture",)
@@ -370,7 +380,7 @@ def run(args):
             "Refusing a directory outside synthetic temporary storage")
     stack = None
     try:
-        stack = Fixture(place, args.arch, pins)
+        stack = Fixture(place, args.arch, pins, args.proxy_revision)
         stack.compose("config", "--quiet")
         stack.prepare_images()
         started = time.monotonic()
@@ -411,6 +421,7 @@ if __name__ == "__main__":
     parser.add_argument("--forecast", type=Path)
     parser.add_argument("--candidate-set", type=Path, help="test published app digests, not source builds")
     parser.add_argument("--proxy-image", help="also test the published BrewStack proxy by digest")
+    parser.add_argument("--proxy-revision", help="label a locally built proxy with the checked-out commit")
     parser.add_argument("--arch", choices=("amd64", "arm64"), required=True)
     parser.add_argument("--resource-output", type=Path, help="write bounded synthetic numeric samples only")
     parser.add_argument("--github-output", type=Path, help="append only validated immutable local image IDs")

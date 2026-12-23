@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-# Don't grant this public repository Actions access to the private proxy package.
+# Normal CI needs only source and anonymous public image access.
 permissions:
   contents: read
 jobs:
