@@ -1,0 +1,46 @@
+name: Historical schema upgrade and rollback
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/schema-upgrade.yml'
+      - 'tests/integration/schema_upgrade.py'
+      - 'tests/integration/native_recovery.py'
+      - 'tests/test_schema_upgrade.py'
+      - 'scripts/backup-bundle.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/schema-upgrade.yml'
+      - 'tests/integration/schema_upgrade.py'
+      - 'tests/integration/native_recovery.py'
+      - 'tests/test_schema_upgrade.py'
+      - 'scripts/backup-bundle.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  schema-upgrade:
+    name: Historical schema rehearsal (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Check fixture failure boundaries
+        run: python -m unittest discover -s tests -p test_schema_upgrade.py -v
+      - name: Rehearse exact historical app payload migration and separate rollback
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python tests/integration/schema_upgrade.py --arch "$ARCH"
