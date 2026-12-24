@@ -1,0 +1,126 @@
+name: Exact published candidate retest
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/published-acceptance.yml'
+      - 'config/release-candidates.json'
+      - 'config/release-provenance.json'
+      - 'scripts/acceptance-receipt.py'
+      - 'scripts/proxy-release.py'
+      - 'tests/test_acceptance_receipt.py'
+      - 'tests/integration/compose_runtime.py'
+      - 'compose.yaml'
+      - 'compose.pos.yaml'
+      - 'config/proxy/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/published-acceptance.yml'
+      - 'config/release-candidates.json'
+      - 'config/release-provenance.json'
+      - 'scripts/acceptance-receipt.py'
+      - 'scripts/proxy-release.py'
+      - 'tests/test_acceptance_receipt.py'
+      - 'tests/integration/compose_runtime.py'
+      - 'compose.yaml'
+      - 'compose.pos.yaml'
+      - 'config/proxy/**'
+permissions:
+  contents: read
+jobs:
+  accept:
+    name: Published candidate retest (${{ matrix.arch }})
+    env:
+      PROXY: ghcr.io/dwightmulcahy/brewstack-proxy@sha256:d9b325126542c1df963697a744c0986eec68b34a6eed025c9620aaba651ac914
+      PROXY_REVISION: 7169a6599d62330d3ae4b0d45be14180286c6dc0
+      AMD64_ID: sha256:06f996b03a0ca5ef1cdd9002821851f966cb528ce7fefcae8409cfce2f3f7d0d
+      ARM64_ID: sha256:ab701d2de823bcd87de35643523eb2c85f8ebbcd6010593ad43f24ed6c67427f
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver: docker
+      - name: Verify public published digest and disposable recovery
+        id: stack
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tests -p test_acceptance_receipt.py -v
+          [[ "$PROXY" =~ ^ghcr\.io/dwightmulcahy/brewstack-proxy@sha256:[0-9a-f]{64}$ ]]
+          expected="$AMD64_ID"
+          if [[ "$ARCH" == arm64 ]]; then expected="$ARM64_ID"; fi
+          # No registry login, package scope or publishing token in this job.
+          python tests/integration/compose_runtime.py --arch "$ARCH" \
+            --candidate-set config/release-candidates.json --proxy-image "$PROXY" \
+            --github-output "$GITHUB_OUTPUT"
+          python scripts/proxy-release.py verify "$PROXY" "$ARCH" "$PROXY_REVISION" "$expected"
+      - name: Scan tested BrewCRM image for fixable high and critical findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.stack.outputs.crm_image }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+      - name: Scan tested BrewForecast image for fixable high and critical findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.stack.outputs.forecast_image }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+      - name: Scan tested Caddy image for fixable high and critical findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.stack.outputs.proxy_image }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+      - name: Record immutable native acceptance receipt
+        env:
+          ARCH: ${{ matrix.arch }}
+          CRM_ID: ${{ steps.stack.outputs.crm_image }}
+          FORECAST_ID: ${{ steps.stack.outputs.forecast_image }}
+          PROXY_ID: ${{ steps.stack.outputs.proxy_image }}
+        run: |
+          python scripts/acceptance-receipt.py --candidates config/release-candidates.json \
+            --provenance config/release-provenance.json --proxy "$PROXY" --arch "$ARCH" \
+            --crm-id "$CRM_ID" --forecast-id "$FORECAST_ID" --proxy-id "$PROXY_ID" \
+            --revision "$GITHUB_SHA" --proxy-revision "$PROXY_REVISION" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --output "$RUNNER_TEMP/acceptance.json"
+      - name: Upload native acceptance receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: acceptance-${{ matrix.arch }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/acceptance.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record exact accepted test set
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          printf 'Native %s exact-digest checks and scan passed for `%s`.\n' "$ARCH" "$PROXY" >> "$GITHUB_STEP_SUMMARY"
