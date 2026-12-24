@@ -7,8 +7,8 @@ until a complete image set is accepted. The separate
 | Component | Published candidate | Source revision |
 |---|---|---|
 | BrewCRM | [v0.9.0](https://github.com/dwightmulcahy/brewcrm/releases/tag/v0.9.0) | `9a6d69d9ad055b52f0830f4c9164103cbe0477b5` (native secret files) |
-| BrewForecast | [v0.3.0](https://github.com/dwightmulcahy/BrewForecast/releases/tag/v0.3.0) | `2c8c9a3b00602e45971343f2418855314669171c` (native secret files and projection v2) |
-| BrewStack proxy | No approved published image | Locked build in `proxy-image/` |
+| BrewForecast | [v0.3.1](https://github.com/dwightmulcahy/BrewForecast/releases/tag/v0.3.1) | `40b991a85528473d581e520de49b115be2c3b577` (native secret files and projection v2) |
+| BrewStack proxy | 0.1.0 (published candidate, not production approval) | `7169a6599d62330d3ae4b0d45be14180286c6dc0` |
 
 Both candidate app indexes were fetched from GHCR, checked against their
 reported digests, and verified to contain Linux AMD64 and ARM64 manifests.
@@ -70,3 +70,15 @@ workflow URL in [issue #4](https://github.com/dwightmulcahy/brewstack/issues/4).
 This remains a same-version recovery check. Cross-version migration/rollback
 and physical QNAP preflight are required separately before production approval.
 CI never edits the production compatibility allowlist or deploys services.
+
+## Reusing an immutable published proxy for app-only updates
+
+The credential-free `published-acceptance.yml` workflow reuses the exact proxy
+index, native config IDs and source revision verified in release run
+[51637253100](https://github.com/dwightmulcahy/brewstack/actions/runs/51637253100).
+That run accepted BrewCRM 0.9.0 and BrewForecast 0.3.0. For an app-only candidate
+update, rerun both exact native stack tests, strict scans and receipt generation
+against the existing immutable proxy instead of publishing a new proxy image.
+The receipt distinguishes the current acceptance checkout and older proxy
+source revision. This does not approve the updated image set or modify the
+production compatibility ledger.

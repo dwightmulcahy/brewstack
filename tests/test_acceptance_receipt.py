@@ -61,6 +61,12 @@ class ReceiptTests(unittest.TestCase):
             self.assertTrue(result["workflow"].endswith("/123/attempts/2"))
             self.assertIn("not production approval", result["purpose"])
             self.assertEqual(evidence.call_count, 3)
+            proxy_revision = "b" * 40
+            result = receipt.receipt(*args, proxy_revision=proxy_revision)
+            self.assertEqual(result["stack_revision"], REV)
+            self.assertEqual(evidence.call_args.args[-1], proxy_revision)
+            with self.assertRaises(ValueError):
+                receipt.receipt(*args, proxy_revision="latest")
         with patch.object(receipt, "evidence") as evidence:
             for invalid in [(candidates, {}, proxy, "arm64", ids, REV, "123", "2"),
                             (candidates, dict(provenance, CRM_IMAGE={"image": proxy}), proxy, "arm64", ids, REV, "123", "2"),

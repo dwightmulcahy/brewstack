@@ -96,14 +96,16 @@ def app_revisions(candidates, provenance):
     return revisions
 
 
-def receipt(candidates, provenance, proxy, arch, ids, revision, run, attempt):
+def receipt(candidates, provenance, proxy, arch, ids, revision, run, attempt, *, proxy_revision=None):
     revisions = app_revisions(candidates, provenance)
     require(arch in ("amd64", "arm64") and REVISION.fullmatch(revision)
             and re.fullmatch(r"[1-9][0-9]*", run) and re.fullmatch(r"[1-9][0-9]*", attempt),
             "Invalid release context")
     refs = dict(candidates, PROXY_IMAGE=proxy)
     require(set(ids) == set(refs), "Incomplete tested identities")
-    revisions["PROXY_IMAGE"] = revision
+    source = revision if proxy_revision is None else proxy_revision
+    require(REVISION.fullmatch(source), "Invalid proxy source revision")
+    revisions["PROXY_IMAGE"] = source
     return {
         "schema": 1,
         "purpose": "native CI evidence only; not production approval",
@@ -124,7 +126,8 @@ def main():
     parser.add_argument("--crm-id", required=True)
     parser.add_argument("--forecast-id", required=True)
     parser.add_argument("--proxy-id")
-    parser.add_argument("--revision")
+    parser.add_argument("--revision", help="stack revision performing the acceptance")
+    parser.add_argument("--proxy-revision", help="source revision of an already-published proxy (defaults to stack revision)")
     parser.add_argument("--run")
     parser.add_argument("--attempt")
     parser.add_argument("--output", type=Path)
@@ -141,7 +144,7 @@ def main():
     require(all((args.proxy, args.proxy_id, args.revision, args.run, args.attempt, args.output)),
             "Incomplete receipt arguments")
     result = receipt(candidates, provenance, args.proxy, args.arch, dict(ids, PROXY_IMAGE=args.proxy_id),
-                     args.revision, args.run, args.attempt)
+                     args.revision, args.run, args.attempt, proxy_revision=args.proxy_revision)
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2, sort_keys=True)
         stream.write("\n")
