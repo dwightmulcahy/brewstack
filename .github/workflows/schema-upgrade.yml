@@ -7,6 +7,8 @@ on:
       - 'tests/integration/native_recovery.py'
       - 'tests/test_schema_upgrade.py'
       - 'scripts/backup-bundle.py'
+      - 'scripts/backup-publish.py'
+      - 'tests/test_backup_publish.py'
   push:
     branches: [main]
     paths:
@@ -15,6 +17,8 @@ on:
       - 'tests/integration/native_recovery.py'
       - 'tests/test_schema_upgrade.py'
       - 'scripts/backup-bundle.py'
+      - 'scripts/backup-publish.py'
+      - 'tests/test_backup_publish.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,7 +43,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Check fixture failure boundaries
-        run: python -m unittest discover -s tests -p test_schema_upgrade.py -v
+        run: |
+          python -m unittest discover -s tests -p test_schema_upgrade.py -v
+          python -m unittest discover -s tests -p test_backup_publish.py -v
       - name: Rehearse exact historical app payload migration and separate rollback
         env:
           ARCH: ${{ matrix.arch }}
