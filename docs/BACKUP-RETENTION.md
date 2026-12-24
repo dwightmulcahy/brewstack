@@ -75,8 +75,8 @@ accidental changes, not to authenticate an untrusted archive.
 - No NAS job is installed by BrewStack. If scheduling is wanted, create it
   explicitly using the NAS's supported scheduler, with a restricted account
   isolated from production DB paths. Schedule native snapshot creation into
-  staging, then verify/seal/publish, off-NAS replication, and finally this
-  report. Avoid overlapping jobs, retain prior verified copies on any
+  staging, then run the one-shot publication command below, off-NAS replication,
+  and finally this report. Avoid overlapping jobs, retain prior verified copies on any
   failure, and keep exit status and sanitized reports for review. Never
   pipe this report into an automatic prune operation.
 - During any manual cleanup, recheck that another verified restorable copy
@@ -84,3 +84,45 @@ accidental changes, not to authenticate an untrusted archive.
   bundle is not under a retention/incident hold. Recompute the plan if new
   bundles were published. Destruction remains a separate authorized operator
   action. No deletion mode is provided.
+
+## One-shot publication for an operator-configured schedule
+
+On Linux with a local filesystem supporting directory locks and
+`renameat2(RENAME_NOREPLACE)`, use the same command manually or as the
+publication stage of the NAS scheduler. No job is installed and no automatic
+pruning is provided. Run a disposable capture first before enabling scheduling.
+
+Begin each capture with a fresh private mode 0700 staging directory outside
+the private mode 0700 archive. Record the UTC capture start *before* obtaining
+both native snapshots using [the native backup steps](BACKUP-BUNDLE.md).
+The scheduler must propagate native export failure rather than proceed after
+a failed export. Copy the two **completed native outputs** as `brewcrm.zip`
+and `brewforecast.sqlite3`; both must be private, operator-owned regular
+files with a modification time within the current capture window. Do not
+copy a live SQLite database, even if it currently has no WAL. Timestamp and
+integrity checks do not independently prove native backup provenance or
+transactional consistency across both apps. Use external write coordination
+if cross-app business invariants require a single cutover boundary.
+
+```sh
+# CAPTURE_START recorded before native exports, e.g. date -u +%Y%m%dT%H%M%SZ
+python3 scripts/backup-publish.py "$CAPTURE_DIR" "$BACKUP_ARCHIVE" \
+  --capture-start "$CAPTURE_START" --crm-version "$CRM_VERSION" \
+  --forecast-version "$FORECAST_VERSION" --forecast-schema "$FORECAST_SCHEMA"
+```
+
+The command refuses stale captures (default maximum age 60 minutes),
+missing or damaged snapshots, links, sidecars, source mutation, overlapping
+publication and existing bundle names. It seals and independently verifies
+in private temporary space, then publishes only a complete verified directory
+atomically without replacing an earlier bundle. It retains inputs and
+existing bundles; it does not start, stop, authenticate to or change any app.
+If a command fails, stop the scheduling chain and retain the previous verified
+backups. In particular, a failure after atomic publication but before durable
+directory sync can leave a complete bundle; verify that bundle privately and
+do not attempt to overwrite it. Keep staging, archive and scheduler account
+under exclusive operator control; do not run retention while publication is
+in progress. An interrupted power-failure staging directory has a hidden
+name outside the managed namespace; investigate manually, not via a prune
+job. QNAP ACLs, available disk space, locking and no-replace rename support
+must be exercised with synthetic fixtures on the actual NAS.

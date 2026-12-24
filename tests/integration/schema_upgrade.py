@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -130,25 +132,43 @@ def forecast_upgrade(source, dbpath, root):
 
 
 def rehearse(payloads, root):
-    bundle = root / "bundle"
-    bundle.mkdir(mode=0o700)
+    capture = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    source = root / "capture"
+    source.mkdir(mode=0o700)
+    archive = root / "archive"
+    archive.mkdir(mode=0o700)
+    bundle = archive / ("brewstack-" + capture)
     old = native.PocketBase(payloads["crm-old"] / "pocketbase", payloads["crm-old"], root)
     old.env.update(SMTP, SMTP_PASSWORD=secrets.token_urlsafe(24))
-    record = native.crm_native(old, bundle)
+    record = native.crm_native(old, source)
     # Prevent either restore from replacing the persisted settings at startup.
     for name in (*SMTP, "SMTP_PASSWORD"):
         del old.env[name]
     new = native.PocketBase(payloads["crm-new"] / "pocketbase", payloads["crm-new"], root)
     new.email, new.password, new.env = old.email, old.password, dict(old.env)
-    native.forecast_native(payloads["forecast-old"], root, bundle, 16)
+    native_export = root / "native-export"
+    native_export.mkdir(mode=0o700)
+    native.forecast_native(payloads["forecast-old"], root, native_export, 16)
+    # A read-only SQLite verifier can leave empty WAL/SHM files. Only copy
+    # the completed native snapshot after its writer/verification process
+    # exits; never copy a live DB or any sidecar into publication staging.
+    snapshot = native_export / "brewforecast.sqlite3"
+    wal = snapshot.with_name(snapshot.name + "-wal")
+    REQUIRE(not wal.exists() or wal.stat().st_size == 0, "Native export has pending WAL")
+    staging = source / snapshot.name
+    shutil.copyfile(snapshot, staging)
+    staging.chmod(0o600)
 
     tool = str(ROOT / "scripts/backup-bundle.py")
     common = ["--crm-version", IMAGES["crm-old"][0].split("@")[1].replace(":", "-", 1),
               "--forecast-version", IMAGES["forecast-old"][0].split("@")[1].replace(":", "-", 1),
               "--forecast-schema", "16"]
-    for action in ("seal", "verify"):
-        native.run([sys.executable, tool, action, str(bundle), *common], cwd=root,
-                   reason=f"Native bundle {action} failed")
+    # The publication CLI itself emits fixed diagnostics, never input paths or values.
+    published = subprocess.run([sys.executable, str(ROOT / "scripts/backup-publish.py"), str(source),
+                                str(archive), "--capture-start", capture, *common], cwd=root, timeout=35)
+    REQUIRE(published.returncode == 0, "Native bundle publication failed")
+    native.run([sys.executable, tool, "verify", str(bundle), *common], cwd=root,
+               reason="Published native bundle verification failed")
     unchanged = bundle_hashes(bundle)
     # Both targets are freshly restored from the same sealed old-version bundle.
     # No rollback ever launches old executables on the upgraded directory.
