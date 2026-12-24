@@ -70,6 +70,21 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual(result["checks"]["stack.extra-containers"], "unverified")
         self.assertEqual(result["integration"], "unverified")
 
+    def test_worker_events_and_missing_evidence_are_not_recovery(self):
+        old = fixture()
+        old["worker"] = {"heartbeat": "clear", "pos_sync": "warning", "worker_backup": "warning"}
+        now = fixture()
+        now["worker"] = {"heartbeat": "warning", "pos_sync": "clear",
+                         "worker_backup": {"private": "customer"}}
+        result = MONITOR.report(now, old)
+        self.assertEqual(result["events"], [
+            {"check": "brewforecast-worker.heartbeat", "state": "warning", "event": "warning"},
+            {"check": "brewforecast-worker.pos-sync", "state": "clear", "event": "recovery"},
+            {"check": "brewforecast-worker.backup-job", "state": "unverified", "event": "unverified"},
+        ])
+        self.assertNotIn("customer", json.dumps(result))
+        self.assertEqual(MONITOR.report(now, now)["events"], [])
+
     def test_cli_rejects_oversized_and_malformed_input_without_echo(self):
         with tempfile.TemporaryDirectory() as f:
             path = Path(f) / "input.json"

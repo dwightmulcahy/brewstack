@@ -164,6 +164,89 @@ def certificate_evidence(path: str | None, now: float, warn_days: int) -> dict:
             "trust_and_hostname": "unverified"}
 
 
+
+WORKER_MAX_INPUT = 65536
+WORKER_JOBS = ("POS sync", "Email alerts", "Database backup")
+
+
+def timestamp_age(value, now):
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            return None
+        age = now - stamp.timestamp()
+        return age if age >= 0 else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def worker_evidence(path, now, heartbeat_seconds, job_seconds, pos_hours, backup_hours):
+    """Only the fixed, documented worker status keys are examined."""
+    unknown = {"heartbeat": "unverified", "pos_sync": "unverified",
+               "worker_backup": "unverified"}
+    if path is None:
+        return unknown
+    try:
+        # No directory or file creation, no database reads. Reject special
+        # files and symlinks before reading, including a FIFO swapped in
+        # after the caller selected the path.
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_mode & 0o077 or not 0 < info.st_size <= WORKER_MAX_INPUT):
+                return unknown
+            raw = stream.read(WORKER_MAX_INPUT + 1)
+        if len(raw) > WORKER_MAX_INPUT:
+            return unknown
+        data = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return unknown
+    if type(data) is not dict or type(data.get("jobs")) is not dict:
+        return unknown
+    age = timestamp_age(data.get("heartbeat_at"), now)
+    started = timestamp_age(data.get("started_at"), now)
+    if age is None or started is None or age > started:
+        return unknown
+    if data.get("state") in ("stopped", "starting"):
+        return {**unknown, "heartbeat": "warning"}
+    if data.get("state") != "running":
+        return unknown
+    jobs = data["jobs"]
+    active = data.get("active_job")
+    if "active_job" not in data:
+        return unknown
+    if active is not None:
+        if active not in WORKER_JOBS or type(jobs.get(active)) is not dict:
+            return unknown
+        elapsed = timestamp_age(jobs[active].get("last_started_at"), now)
+        if elapsed is None or elapsed > started:
+            return unknown
+        stale = elapsed > job_seconds or age > job_seconds
+    else:
+        stale = age > heartbeat_seconds
+    if stale:
+        return {**unknown, "heartbeat": "warning"}
+    result = {**unknown, "heartbeat": "clear"}
+    for label, key, limit in (("POS sync", "pos_sync", pos_hours),
+                              ("Database backup", "worker_backup", backup_hours)):
+        row = jobs.get(label)
+        if type(row) is not dict:
+            continue
+        count = row.get("consecutive_failures")
+        if type(count) is not int or count < 0:
+            continue
+        success = timestamp_age(row.get("last_success_at"), now)
+        if count > 0:
+            result[key] = "warning"
+        elif success is not None and success <= started:
+            result[key] = "warning" if success > limit * 3600 else "clear"
+        elif row.get("last_success_at") is None and started > limit * 3600:
+            result[key] = "warning"
+    return result
+
+
 def positive(raw: str) -> int:
     if not re.fullmatch(r"[0-9]{1,6}", raw) or int(raw) < 1:
         raise argparse.ArgumentTypeError("expected a positive integer")
@@ -189,6 +272,12 @@ def parse(argv=None):
     p.add_argument("--backup-manifest", type=os.path.abspath,
                    help="optional private manifest file; reads its timestamp only")
     p.add_argument("--backup-max-hours", default=36, type=positive)
+    p.add_argument("--worker-status", type=os.path.abspath,
+                   help="optional private BrewForecast worker status JSON (not logs or SQLite)")
+    p.add_argument("--worker-heartbeat-seconds", type=positive, default=180)
+    p.add_argument("--worker-job-seconds", type=positive, default=3600)
+    p.add_argument("--pos-max-hours", type=positive, default=1)
+    p.add_argument("--worker-backup-max-hours", type=positive, default=36)
     p.add_argument("--certificate", type=os.path.abspath,
                    help="optional expected public PEM leaf certificate; not inspected via network")
     p.add_argument("--cert-warn-days", type=positive, default=30)
@@ -204,7 +293,11 @@ def main(argv=None) -> int:
         stack = {"status": "unverified", "reason": str(err),
                  "services": {name: {"runtime": "unverified", "health": "unverified",
                                      "image": {"status": "unverified"}} for name in SERVICES}}
-    result = {"format": 1, "stack": stack,
+    worker = {"heartbeat": "unverified", "pos_sync": "unverified", "worker_backup": "unverified"}
+    if stack["services"]["brewforecast-worker"]["runtime"] == "running":
+        worker = worker_evidence(ns.worker_status, now, ns.worker_heartbeat_seconds,
+                                 ns.worker_job_seconds, ns.pos_max_hours, ns.worker_backup_max_hours)
+    result = {"format": 1, "stack": stack, "worker": worker,
               "backup": backup_evidence(ns.backup_manifest, now, ns.backup_max_hours),
               "certificate": certificate_evidence(ns.certificate, now, ns.cert_warn_days),
               "integration": {"status": "unverified", "reason": "network-not-probed"}}
