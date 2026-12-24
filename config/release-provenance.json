@@ -1,0 +1,10 @@
+{
+  "CRM_IMAGE": {
+    "image": "ghcr.io/dwightmulcahy/brewcrm@sha256:ce140294e8904ebad460265d28cc866e9500c73edecc418da3397bd605aeadec",
+    "source_revision": "9a6d69d9ad055b52f0830f4c9164103cbe0477b5"
+  },
+  "FORECAST_IMAGE": {
+    "image": "ghcr.io/dwightmulcahy/brewforecast@sha256:d6d97fc5f868d300da79bfa5806623732aaca6f149bbd363f45284d68c598406",
+    "source_revision": "2c8c9a3b00602e45971343f2418855314669171c"
+  }
+}
