@@ -20,8 +20,17 @@ does not query QNAP hardware or a running production stack.
   empty, stale-POS database; it does not simulate wholesale load or POS sync.
   Latency includes local TLS, response parsing, and the proxy path. The
   report stores median and maximum successful per-request duration, not
-  throughput or percentiles. An unavailable metric has zero samples or is
+  throughput or percentiles for the sequential measurements. An unavailable metric has zero samples or is
   omitted; it is not reported as zero latency or zero resource use.
+
+- **Bounded mixed requests:** four rounds of up to three concurrent read-only
+  fixture requests using those same three authenticated/health probes. Reports
+  attempted and successful counts, median/maximum successful per-probe latency,
+  and successful requests per second across the entire batch (including
+  scheduling overhead and failures). A failed probe never produces synthetic
+  latency. This measures a small repeatable contention scenario on an empty,
+  stale-POS fixture, not a production workload or a throughput/capacity guarantee.
+  No extra external endpoint or traffic is enabled.
 
 The artifact contains only numeric measurements and fixed service/check names.
 It does not include container IDs, image references, body content, credentials,

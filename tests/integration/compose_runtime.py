@@ -224,11 +224,14 @@ class Fixture:
             result = self.expect(200, CRM, PROJECTION, method="POST", data={"version": 2}, auth=crm)
             return result["status"] == "stale-pos" and result["data"]["version"] == 2
 
-        return resource_sample.sample(cold_start_ms, containers, {
+        probes = {
             "crm_health": crm_health,
             "forecast_beers": lambda: isinstance(self.expect(200, FORECAST, "/api/beers", auth=forecast), list),
             "crm_projection_v2": projection,
-        }, env())
+        }
+        report = resource_sample.sample(cold_start_ms, containers, probes, env())
+        report["mixed_requests"] = resource_sample.sample_mixed(probes)
+        return report
 
     def recovery_drill(self, verify_recovered):
         """Back up running candidates, then start them on separate restored data."""
