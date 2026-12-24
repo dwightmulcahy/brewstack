@@ -105,3 +105,45 @@ def sample(cold_start_ms, containers, probes, environ, *, stats=observe, clock=t
     if cold_start_ms is not None:
         summary["cold_start_ms"] = cold_start_ms
     return summary
+
+MIXED_ROUNDS = 4
+
+
+def sample_mixed(probes, *, clock=time.monotonic):
+    """Fixed read-only mixed request batches; never emit bodies or exceptions."""
+    values = {key: [] for key in PROBES}
+    completed = 0
+    attempted = 0
+
+    def run(key):
+        start = clock()
+        try:
+            ok = probes[key]() is True
+        except (RuntimeError, OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            ok = False
+        duration = duration_ms(start, clock())
+        return duration if ok else None
+
+    begin = clock()
+    with ThreadPoolExecutor(max_workers=len(PROBES)) as pool:
+        for _ in range(MIXED_ROUNDS):
+            keys = [key for key in PROBES if key in probes]
+            attempted += len(keys)
+            # All callbacks in the round may execute concurrently. No external
+            # endpoint, credential or request shape is configurable here.
+            for key, value in zip(keys, pool.map(run, keys), strict=True):
+                if value is not None:
+                    values[key].append(value)
+                    completed += 1
+    elapsed = duration_ms(begin, clock())
+    report = {"rounds": MIXED_ROUNDS, "max_concurrent_requests": len(PROBES),
+              "attempted": attempted, "successful": completed,
+              "probes": {key: {"samples": len(rows)} if not rows else {
+                  "samples": len(rows),
+                  "latency_ms_median": round(statistics.median(rows), 3),
+                  "latency_ms_max": max(rows),
+              } for key, rows in values.items()}}
+    if elapsed is not None and elapsed > 0:
+        report["elapsed_ms"] = elapsed
+        report["successful_requests_per_second"] = round(completed * 1000 / elapsed, 3)
+    return report

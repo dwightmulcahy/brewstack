@@ -61,3 +61,31 @@ class TestResourceSample(unittest.TestCase):
         self.assertIsNone(RESOURCE.duration_ms(1, 0))
         self.assertIsNone(RESOURCE.duration_ms(0, 400))
         self.assertIsNone(RESOURCE.duration_ms(0, float("inf")))
+
+    def test_mixed_requests_count_failures_and_allowlist(self):
+        def failed():
+            raise OSError("hidden private response")
+        report = RESOURCE.sample_mixed({
+            "crm_health": lambda: True,
+            "forecast_beers": failed,
+            "crm_projection_v2": lambda: False,
+            "secret_probe": lambda: self.fail("unknown callback invoked"),
+        })
+        self.assertEqual(report["attempted"], 12)
+        self.assertEqual(report["successful"], 4)
+        self.assertEqual(report["probes"]["crm_health"]["samples"], 4)
+        self.assertEqual(report["probes"]["forecast_beers"], {"samples": 0})
+        self.assertEqual(report["probes"]["crm_projection_v2"], {"samples": 0})
+        self.assertNotIn("private", json.dumps(report))
+        self.assertNotIn("secret", json.dumps(report))
+        self.assertEqual(report["rounds"], 4)
+        self.assertEqual(report["max_concurrent_requests"], 3)
+
+    def test_mixed_requests_actually_overlap(self):
+        from threading import Barrier
+        barrier = Barrier(3)
+        def probe():
+            barrier.wait(timeout=2)
+            return True
+        report = RESOURCE.sample_mixed(dict.fromkeys(RESOURCE.PROBES, probe))
+        self.assertEqual(report["successful"], 12)
