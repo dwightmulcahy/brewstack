@@ -54,6 +54,17 @@ fixable HIGH/CRITICAL gates with the app candidates. If they failed on the
 first publication because the package was still private, make it public and
 choose **Re-run failed jobs**, not **Re-run all jobs**.
 
+Download the native `acceptance-amd64-attempt-N` and
+`acceptance-arm64-attempt-N` artifacts from the successful dispatch run.
+Each contains an immutable reference for all three images, the native platform
+manifest and image configuration digest checked anonymously against GHCR, the
+expected source revision verified against the tested local image, and the
+workflow run/attempt. Both architecture jobs must be green for the same run
+and stack revision; attempts can differ when failed jobs are rerun. A receipt
+alone is not production approval. When updating app candidates, update
+`config/release-provenance.json` with the matching immutable digest and verified
+source revision. CI rejects a provenance mismatch.
+
 Record the index digest, source revision, two platform digests, and successful
 workflow URL in [issue #4](https://github.com/dwightmulcahy/brewstack/issues/4).
 This remains a same-version recovery check. Cross-version migration/rollback
