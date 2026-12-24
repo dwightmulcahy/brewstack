@@ -44,10 +44,28 @@ python3 scripts/status.py --project brewstack --env-file .env \
 - **Certificate:** reads only the expiry metadata of a local public PEM
   certificate. It does not verify trust, hostname, or which certificate the
   proxy is actually serving.
-- **Integration and synchronization:** intentionally unverified here. A
-  healthy container does not prove external/Loyverse reachability, success
-  of the last sync, correct wholesale behavior, or successful backups.
-  Confirm those using the application status screens and separate synthetic
+- **Worker evidence (optional):** pass
+  `--worker-status "$FORECAST_DATA_DIR/brewforecast.worker-status.json"`,
+  the private status sidecar published atomically by BrewForecast v0.3.0.
+  This requires the existing authorized host operator to be able to read
+  that private regular file; do not relax its permissions. The file must
+  be at most 64 KiB and is never opened via a symlink or hardlink. The status
+  reports only fixed states for heartbeat, POS sync and backup-job history.
+  No customer data, raw error type, credential or path is copied. The
+  defaults are 180 seconds for idle heartbeat, 3600 seconds for an active
+  job, one hour for POS success and 36 hours for worker backup success;
+  override with `--worker-heartbeat-seconds`, `--worker-job-seconds`,
+  `--pos-max-hours` and `--worker-backup-max-hours` to match the deployed
+  schedule. A fresh heartbeat alone does not imply a successful job.
+  Missing/disabled job history is unverified; a configured job with no
+  success becomes a warning only after its configured age limit. Repeated
+  failures or a stale known success are warnings. Restarting the worker
+  resets its history; this is not durable sync or backup evidence and
+  does not establish the sidecar belongs to the current process.
+- **Integration and synchronization:** a healthy container or historical
+  job success does not prove external/Loyverse reachability, receipt
+  reconciliation, correct wholesale behavior, or verified backups.
+  Confirm using application status screens and separate synthetic
   integration checks. The command does not send notifications.
 
 Optional evidence and local image IDs never change the runtime health exit

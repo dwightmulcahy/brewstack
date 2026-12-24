@@ -52,9 +52,9 @@ python3 scripts/monitor-report.py --status-file current-status.json --previous p
 ```
 
 Optional status arguments that collect backup age and certificate expiration are
-documented in [Status](STATUS.md). Only observed unhealthy/missing containers,
-new extra-container observations, and the configured age/expiration warnings
-become alerts or warnings. A transition to missing evidence is reported as
+documented in [Status](STATUS.md). Observed unhealthy/missing containers, new extra-container observations,
+configured age/expiration warnings, and optional bounded worker-sidecar
+heartbeat or job-history warnings become alerts or warnings. A transition to missing evidence is reported as
 unverified, not as recovery. This produces local JSON only; it does not
 send any notification or change the stack. Synchronization, integration
 availability, backup integrity, raw logs, and detailed error causes are not

@@ -158,6 +158,88 @@ print("notAfter=Dec 31 00:00:00 2099 GMT")
         self.assertEqual(result["certificate"]["expires_utc"], "2099-12-31T00:00:00+00:00")
         self.assertEqual(result["certificate"]["trust_and_hostname"], "unverified")
 
+    def worker_fixture(self, **changes):
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        def ago(seconds):
+            return (now - timedelta(seconds=seconds)).isoformat()
+        return {"state": "running", "started_at": ago(14400), "heartbeat_at": ago(10),
+                "active_job": None, "jobs": {
+                    "POS sync": {"last_success_at": ago(100), "consecutive_failures": 0,
+                                 "last_error_type": PRIVATE},
+                    "Database backup": {"last_success_at": ago(100), "consecutive_failures": 0},
+                    PRIVATE: {"raw": PRIVATE}
+                }, **changes}
+
+    def test_worker_snapshot_fresh_stale_success_and_errors(self):
+        path = self.tmp / "worker.json"
+        data = self.worker_fixture()
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+        rc, result = self.run_status(self.rows(), "--worker-status", str(path))
+        self.assertEqual(rc, 0)
+        self.assertEqual(result["worker"], {"heartbeat": "clear", "pos_sync": "clear",
+                                           "worker_backup": "clear"})
+        data["jobs"]["POS sync"]["last_success_at"] = data["started_at"]
+        data["jobs"]["Database backup"]["consecutive_failures"] = 1
+        path.write_text(json.dumps(data))
+        rc, result = self.run_status(self.rows(), "--worker-status", str(path))
+        self.assertEqual(rc, 0)
+        self.assertEqual(result["worker"], {"heartbeat": "clear", "pos_sync": "warning",
+                                           "worker_backup": "warning"})
+        data["heartbeat_at"] = data["started_at"]
+        path.write_text(json.dumps(data))
+        _, result = self.run_status(self.rows(), "--worker-status", str(path))
+        self.assertEqual(result["worker"], {"heartbeat": "warning", "pos_sync": "unverified",
+                                           "worker_backup": "unverified"})
+
+    def test_worker_active_job_deadline_and_no_history(self):
+        from datetime import datetime, timezone, timedelta
+        data = self.worker_fixture(active_job="POS sync")
+        data["jobs"]["POS sync"]["last_started_at"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
+        data["heartbeat_at"] = data["jobs"]["POS sync"]["last_started_at"]
+        data["jobs"]["POS sync"]["last_success_at"] = None
+        data["jobs"].pop("Database backup")
+        path = self.tmp / "worker.json"
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+        _, result = self.run_status(self.rows(), "--worker-status", str(path))
+        self.assertEqual(result["worker"], {"heartbeat": "clear", "pos_sync": "warning",
+                                           "worker_backup": "unverified"})
+        _, result = self.run_status(self.rows(), "--worker-status", str(path), "--worker-job-seconds", "200")
+        self.assertEqual(result["worker"]["heartbeat"], "warning")
+        self.assertEqual(result["worker"]["pos_sync"], "unverified")
+
+    def test_worker_rejects_unsafe_missing_and_untrusted_evidence(self):
+        data = self.worker_fixture()
+        regular = self.tmp / "worker.json"
+        regular.write_text(json.dumps(data))
+        regular.chmod(0o600)
+        link = self.tmp / "link"
+        link.symlink_to(regular)
+        hard = self.tmp / "hard"
+        hard.hardlink_to(regular)
+        fifo = self.tmp / "fifo"
+        os.mkfifo(fifo)
+        for path in (regular, link, fifo, self.tmp / "missing"):
+            _, result = self.run_status(self.rows(), "--worker-status", str(path))
+            self.assertEqual(set(result["worker"].values()), {"unverified"})
+        hard.unlink()
+        for invalid in (PRIVATE, "x" * 65537, json.dumps({**data, "heartbeat_at": "2099-12-31T00:00:00+00:00"})):
+            regular.write_text(invalid)
+            _, result = self.run_status(self.rows(), "--worker-status", str(regular))
+            self.assertEqual(set(result["worker"].values()), {"unverified"})
+        regular.write_text(json.dumps(data))
+        regular.chmod(0o644)
+        _, result = self.run_status(self.rows(), "--worker-status", str(regular))
+        self.assertEqual(set(result["worker"].values()), {"unverified"})
+        regular.chmod(0o600)
+        rows = self.rows()
+        rows[2]["State"] = "exited"
+        _, result = self.run_status(rows, "--worker-status", str(regular))
+        self.assertEqual(set(result["worker"].values()), {"unverified"})
+
     def test_invalid_arguments_do_not_echo_user_values(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--unknown", PRIVATE], env=self.env,
                                 text=True, capture_output=True, timeout=15)

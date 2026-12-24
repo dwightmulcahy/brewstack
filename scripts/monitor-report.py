@@ -53,6 +53,12 @@ def observations(snapshot):
     ):
         warn = row.get(field)
         results[sub] = ("warning" if warn else "clear") if row.get("status") == label and type(warn) is bool else "unverified"
+    worker = mapping(snapshot.get("worker"))
+    for check, field in (("brewforecast-worker.heartbeat", "heartbeat"),
+                         ("brewforecast-worker.pos-sync", "pos_sync"),
+                         ("brewforecast-worker.backup-job", "worker_backup")):
+        value = worker.get(field)
+        results[check] = value if value in ("clear", "warning") else "unverified"
     return results
 
 
