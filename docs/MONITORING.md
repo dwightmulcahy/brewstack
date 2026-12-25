@@ -59,3 +59,43 @@ unverified, not as recovery. This produces local JSON only; it does not
 send any notification or change the stack. Synchronization, integration
 availability, backup integrity, raw logs, and detailed error causes are not
 verified by this report. Keep empirical tests and application runbooks for them.
+
+## QNAP synthetic resource evidence (no host Python)
+
+Use the host's existing Docker CLI, POSIX shell, `timeout`, and `awk`. The
+operator must prepare a **disposable** Compose project named
+`brewstack-probe-<suffix>` using synthetic credentials and storage, no real POS
+or notification integration, and no production network or data mounts. Never
+use the CI `tests/stack.env` to start containers. The project name is only an
+accident-prevention guard, not proof of isolation. Prepare fixtures on a
+supported development machine using the [development setup](../README.md)
+and verify the deployment before sampling. Do not run any test against the
+live stack or expose the Docker socket to a monitoring container.
+
+On the actual intended test host, use the checkout/archive's shell script:
+
+```sh
+sh scripts/qnap-resource-probe.sh --synthetic-project brewstack-probe-test
+```
+
+It makes three bounded rounds of host CLI observations; each Docker command
+has an eight-second timeout. It checks one container per fixed service by
+Compose project and service label, requires it to be running, and reports
+CPU percentage, memory usage and memory limit in bytes. It does not generate
+requests or write to app data. The TSV includes only fixed service names,
+round numbers, states and numeric metrics; no container IDs, paths,
+environment, error strings or logs. Exit 0 means every observation could be
+parsed; exit 1 means at least one was unverified; exit 2 means the invocation
+or its prerequisites were invalid. Keep results locally, optionally saving
+to a private file with `umask 077`; do not forward to Logwatch.
+
+Record an idle baseline and repeat while separately running a bounded,
+operator-approved synthetic workload. Compare memory usage with the
+configured limits; values are Docker's point-in-time readings, not a
+capacity or safety threshold. Compare with the [CI synthetic samples](NATIVE-RESOURCE-SAMPLES.md)
+as context, not a hardware equivalence claim. Acceptance also needs separate
+actual QNAP network-policy checks, trusted client HTTPS checks, restart and
+private storage/ACL verification, positive POS freshness (compare against a
+known completed period), and verified backup/restore evidence. Healthy
+containers alone do not establish a completed import or backup, and this
+sampling does not approve deployment. No physical test has yet been run.
