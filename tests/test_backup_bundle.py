@@ -76,6 +76,28 @@ class BackupBundleTests(unittest.TestCase):
             with sqlite3.connect(self.target / app / name) as db:
                 self.assertEqual(db.execute(f"SELECT name FROM {table}").fetchone()[0], value)
 
+    def test_verify_uses_external_scratch_without_writing_archive(self):
+        self.seal()
+        before = self.bundle.stat().st_mtime_ns
+        result = self.run_ops("verify", extra=("--scratch-dir", str(self.output)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(before, self.bundle.stat().st_mtime_ns)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(self.run_ops("verify").returncode, 0)
+        self.assertEqual(before, self.bundle.stat().st_mtime_ns)
+
+    def test_verify_rejects_internal_or_nonprivate_scratch(self):
+        self.seal()
+        nested = self.bundle / "nested"
+        nested.mkdir(mode=0o700)
+        result = self.run_ops("verify", extra=("--scratch-dir", str(nested)))
+        self.assertIn("outside the bundle", result.stderr)
+        self.output.chmod(0o755)
+        self.assertNotEqual(self.run_ops("verify", extra=("--scratch-dir", str(self.output))).returncode, 0)
+        alias = self.root / "alias"
+        alias.symlink_to(nested, target_is_directory=True)
+        self.assertNotEqual(self.run_ops("verify", extra=("--scratch-dir", str(alias))).returncode, 0)
+
     def test_restoration_does_not_overwrite_and_rejects_arbitrary_target(self):
         self.seal()
         self.target.mkdir()

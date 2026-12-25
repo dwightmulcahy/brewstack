@@ -126,3 +126,23 @@ in progress. An interrupted power-failure staging directory has a hidden
 name outside the managed namespace; investigate manually, not via a prune
 job. QNAP ACLs, available disk space, locking and no-replace rename support
 must be exercised with synthetic fixtures on the actual NAS.
+
+## Offline review on a Docker-only host
+
+Use the [offline verification container](BACKUP-BUNDLE.md#offline-verification-without-host-python)
+with the whole protected archive bind-mounted read-only rather than an
+individual bundle (set `BUNDLE="$BACKUP_ARCHIVE"` in that example). Keep
+external scratch writable. Replace the arguments following the pinned image
+reference with:
+
+```sh
+/tools/backup-retention.py /bundle --scratch-dir /scratch \
+  --allow-version "$CRM_VERSION" "$FORECAST_VERSION" "$FORECAST_SCHEMA" \
+  --daily 14 --weekly 8 --monthly 12 --minimum-days 7 --minimum-copies 2
+```
+
+Include all approved historical version tuples and applicable holds. Run
+against synthetic fixtures including a corrupt bundle first. Preserve the
+exit status and fixed diagnostic report privately. This is an operator-run
+review or explicitly configured scheduler review stage, never automatic
+deletion. Absence of a successful report does not prove a capture succeeded.

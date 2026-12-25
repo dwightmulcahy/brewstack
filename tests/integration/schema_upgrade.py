@@ -2,7 +2,8 @@
 """Rehearse a real schema upgrade and version-matched rollback on synthetic backups.
 
 Only copies executable/module payloads from the four immutable public app
-images. Docker containers are created with no networking and never started.
+images. Extraction containers are created without networking and never started.
+A separate offline Python-only verifier checks read-only backup mounts.
 The fixture runs those native PocketBase binaries on loopback and Forecast's
 actual database/backup modules with synthetic data and randomly generated keys.
 """
@@ -170,6 +171,28 @@ def rehearse(payloads, root):
     native.run([sys.executable, tool, "verify", str(bundle), *common], cwd=root,
                reason="Published native bundle verification failed")
     unchanged = bundle_hashes(bundle)
+    # Exercise the Docker-only operator entrypoint with a completed bundle,
+    # read-only archive, no app entrypoint, network, credentials or socket.
+    scratch = root / "verify-scratch"
+    scratch.mkdir(mode=0o700)
+    isolated = (
+        "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", f"{os.getuid()}:{os.getgid()}",
+        "--env", "PYTHONDONTWRITEBYTECODE=1",
+        "--mount", f"type=bind,source={ROOT / 'scripts'},target=/tools,readonly",
+        "--mount", f"type=bind,source={scratch},target=/scratch",
+        "--entrypoint", "/opt/venv/bin/python", IMAGES["forecast-new"][0],
+    )
+    # Insert source mount before entrypoint; Docker options precede the image.
+    docker(*isolated[:-3], "--mount", f"type=bind,source={archive},target=/archive,readonly",
+           *isolated[-3:], "/tools/backup-bundle.py", "verify",
+           "/archive/" + bundle.name, "--scratch-dir", "/scratch", *common)
+    docker(*isolated[:-3], "--mount", f"type=bind,source={archive},target=/archive,readonly",
+           *isolated[-3:], "/tools/backup-retention.py", "/archive",
+           "--scratch-dir", "/scratch", "--allow-version", common[1], common[3], common[5])
+    REQUIRE(not list(scratch.iterdir()), "Offline verification left scratch data")
+    REQUIRE(bundle_hashes(bundle) == unchanged, "Offline verification changed the backup")
     # Both targets are freshly restored from the same sealed old-version bundle.
     # No rollback ever launches old executables on the upgraded directory.
     upgrade, rollback = root / "brewstack-drill-upgrade", root / "brewstack-drill-rollback"
