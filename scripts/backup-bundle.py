@@ -242,7 +242,12 @@ def verified_stage(ns, bundle, work):
 
 
 def verify(ns, bundle):
-    with tempfile.TemporaryDirectory(prefix=".brewstack-check-", dir=bundle) as tmp:
+    # A read-only archive is a supported input; only scratch is writable.
+    scratch = (private_directory(ns.scratch_dir) if getattr(ns, "scratch_dir", None)
+               else Path(tempfile.gettempdir()).resolve())
+    if scratch.is_relative_to(bundle):
+        fail("Verification scratch must be outside the bundle.")
+    with tempfile.TemporaryDirectory(prefix=".brewstack-check-", dir=scratch) as tmp:
         verified_stage(ns, bundle, Path(tmp))
 
 
@@ -274,6 +279,8 @@ def parser():
         cmd.add_argument("--forecast-schema", type=positive, required=True)
         cmd.add_argument("--max-mib", type=positive, default=4096,
                          help="upper bound per source file and unpacked CRM snapshot")
+        if name == "verify":
+            cmd.add_argument("--scratch-dir", help="private physical directory outside the bundle")
         if name == "restore-drill":
             cmd.add_argument("target", metavar="ABSOLUTE_DRILL_PATH",
                              help="new path named brewstack-drill-* in a separate private directory")

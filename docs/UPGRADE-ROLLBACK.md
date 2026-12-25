@@ -77,3 +77,30 @@ the exact published proxy and app integration runs, an operator-confirmed
 installed baseline, rehearsed cutover on isolated restores, and the physical
 preflight before approval. No production data or secrets, release creation,
 network changes or deployment are part of the rehearsal.
+
+## Same-version move to separate private storage
+
+When the installed application digests exactly match the accepted target
+application digests, no schema upgrade is needed, but recovery and
+configuration migration still require acceptance.
+
+- Record source image identities, mounts and runtime UID/GID. Keep the
+  existing deployment and encryption keys intact. Verify both native
+  snapshots and an independently retained off-NAS copy; a private file
+  in a group/world-writable parent can still be replaced.
+- Rehearse recovery on disposable data in new isolated storage with matching
+  ownership and restrictive permissions. Check the same-schema verifier,
+  application startup, fixture keys, uploads, stock/business invariants,
+  routing and integration. Record a bounded rollback decision window.
+- Only after host preflight and explicit cutover approval, pause business
+  writes and POS sync; take a final coordinated native snapshot before
+  stopping all source writers. Restore using the supported native
+  procedures in new paths with the existing keys supplied privately.
+  Verify file ownership, containing paths and effective share ACLs.
+- Keep old paths offline and unchanged; admit no external traffic or POS
+  writes until both target apps and projection/auth checks pass. If no
+  target writes occurred and the original config and data are untouched,
+  stop all target writers before restarting the exact original deployment.
+  If target writes occurred or the boundary is uncertain, preserve both
+  states offline and reconcile the write gap before selecting a
+  version-matched recovery. Never run both deployments as writers.

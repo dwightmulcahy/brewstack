@@ -76,3 +76,40 @@ regenerate an existing encryption key to troubleshoot recovery, or run two
 writers on the same SQLite database. A production restore uses each app's
 supported offline procedure and separate operator authorization; this tool
 does not offer a production or in-place mode.
+
+## Offline verification without host Python
+
+Verification supports a read-only archive, with writable scratch outside it.
+Use a private physical scratch directory with sufficient capacity:
+`python3 scripts/backup-bundle.py verify "$BUNDLE" --scratch-dir "$SCRATCH"`
+plus the required version/schema options above. Sealing still needs a new
+writable bundle.
+
+On a Docker-only host, use the already locally available, verified
+digest-pinned BrewForecast image from your deployment records. Set
+`SCRIPTS` to the physical absolute path to the trusted checkout's scripts
+directory and `SCRATCH` to a fresh operator-owned mode 0700 directory outside
+all live storage and backup paths. The host UID must own the mode 0700 bundle
+and be able to read its private files. Do not mount live databases, secrets,
+or the Docker socket. Mount paths must not contain commas.
+
+```sh
+docker run --rm --pull never --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  --env PYTHONDONTWRITEBYTECODE=1 \
+  --mount "type=bind,source=$SCRIPTS,target=/tools,readonly" \
+  --mount "type=bind,source=$BUNDLE,target=/bundle,readonly" \
+  --mount "type=bind,source=$SCRATCH,target=/scratch" \
+  --entrypoint /opt/venv/bin/python "$FORECAST_IMAGE" \
+  /tools/backup-bundle.py verify /bundle --scratch-dir /scratch \
+  --crm-version "$CRM_VERSION" --forecast-version "$FORECAST_VERSION" \
+  --forecast-schema "$FORECAST_SCHEMA"
+```
+
+For a file-level restore drill, replace the arguments after the image with
+`/tools/backup-bundle.py restore-drill /bundle /scratch/brewstack-drill-example`
+and the same version/schema flags (omit `--scratch-dir`). Use a new target
+each time. No app entrypoint, network, or production access is needed.
+This verifies native archive integrity, not provenance or key continuity.
+First exercise with synthetic data. If the host cannot honor mount and
+isolation constraints, use a separate trusted Linux host.
